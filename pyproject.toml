@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "runtime-witness"
+version = "0.1.0"
+description = "Execution boundary, signed rwr-1 receipts, and offline evidence verification for autonomous agents."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [
+  { name = "Elligator" }
+]
+keywords = ["ai-agents", "security", "cryptography", "ed25519", "audit", "execution-boundary"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Security :: Cryptography",
+]
+dependencies = [
+  "cryptography>=42.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+  "hypothesis>=6.100.0",
+]
+
+[project.scripts]
+runtime-witness = "runtime_witness.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/runtime_witness"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
