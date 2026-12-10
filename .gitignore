@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.hypothesis/
+.venv/
+venv/
+dist/
+build/
+*.pem
+!examples/**/public_key.pem
+.security-audit/
