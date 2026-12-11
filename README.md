@@ -3,7 +3,7 @@
 <p align="center">
 <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-Apache%202.0-000?style=flat-square"></a>
 <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-000?style=flat-square">
-<a href="https://github.com/elligator6a09e667/witness/actions/workflows/tests.yml"><img alt="tests" src="https://img.shields.io/github/actions/workflow/status/elligator6a09e667/witness/tests.yml?style=flat-square&label=tests&color=000"></a>
+<a href="https://github.com/0xelligator/witness/actions/workflows/tests.yml"><img alt="tests" src="https://img.shields.io/github/actions/workflow/status/0xelligator/witness/tests.yml?style=flat-square&label=tests&color=000"></a>
 <img alt="dependencies" src="https://img.shields.io/badge/dependencies-1-000?style=flat-square">
 </p>
 
@@ -11,7 +11,11 @@
 
 Signed, offline-verifiable receipts for what an AI agent actually did.
 
+<p align="center"><a href="#try-to-break-this">Try to break it</a> · <a href="#threat-model">Threat model</a> · <a href="#limits">Limits</a> · <a href="#sdk">SDK</a> · <a href="#roadmap">Roadmap</a> · <a href="SECURITY.md">Security</a></p>
+
 Agent logs record what the agent says happened. They don't prove the agent was allowed to do it, and they don't prove it happened at all. WITNESS puts a boundary process between the agent and its tools. The agent sends an intent, and the boundary checks it against a signed authority envelope, runs the tool itself, hashes the real output and appends an Ed25519-signed receipt to a hash chain. Anyone can check the chain later with one Python file and no network.
+
+It is not another audit log. The boundary runs the tool itself, so there is nothing for the agent to misreport.
 
 <p align="center"><img src="assets/architecture.svg" alt="Agent sends an intent to the boundary, which checks it, runs the tool, signs the result into the ledger; bundles are verified offline" width="100%"></p>
 
@@ -144,11 +148,19 @@ Add `--expect-ledger <id>` to refuse a bundle exported from any other ledger.
 
 ## Roadmap
 
-Bonds and conditional escrow: settle a payment only when deterministic checks on the delivered work pass (exit code, schema, file present, test suite), with a challenge window for third parties.
+Nothing below is implemented yet. It is the order things will land in.
+
+**v0.2.** Two-phase receipts: a signed `pending` receipt before the tool runs and a result receipt after, so a crash in between leaves evidence instead of a gap, and a restart reconciles it. `anchor()`: publish the Merkle root of the ledger somewhere public, which answers the freshness problem above. `SPEC.md` with test vectors, so the format can be implemented without reading this code. Receipts that can carry several signatures, each naming its algorithm.
+
+**v0.3.** An MCP server, so any MCP agent can go through a boundary without code changes. Optional hybrid signatures, Ed25519 plus SLH-DSA, for receipts that have to hold for years. SLH-DSA rests on hash functions only, and WITNESS picks the wider safety margin.
+
+**v0.4.** Several independent witnesses co-signing the same receipt. A verifier that runs in the browser.
+
+**v1.0.** Proof of bounded agency: a signed manifest of the whole perimeter (isolated environment, network egress only through the boundary), so a bundle shows not only what the agent did but that it could not have done anything else.
 
 ## Colophon
 
-WITNESS is exhibit 001 of a series. The square on the banner is not a drawing: it is the 256 bits of `sha256("elligator6a09e667/witness")` laid out on a 16 by 16 grid, one black cell per 1. Recompute it if you like.
+WITNESS is exhibit 001 of a series. The square on the banner is not a drawing: it is the 256 bits of `sha256("0xelligator/witness")` laid out on a 16 by 16 grid, one black cell per 1. Recompute it if you like.
 
 `assets/demo.svg` is generated from real runs of `verify.py` by `scripts/make_demo.py`.
 
