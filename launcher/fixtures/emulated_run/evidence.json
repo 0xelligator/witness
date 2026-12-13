@@ -1,0 +1,87 @@
+{
+ "agent_report": {
+  "pid": 1,
+  "replies": [
+   {
+    "decision": "allowed",
+    "ok": true,
+    "seq": 3
+   },
+   {
+    "decision": "allowed",
+    "ok": true,
+    "seq": 5
+   },
+   {
+    "decision": "allowed",
+    "ok": true,
+    "seq": 7
+   },
+   {
+    "error": "WitnessDeniedError",
+    "ok": false
+   },
+   {
+    "error": "WitnessDeniedError",
+    "ok": false
+   },
+   {
+    "error": "WitnessDeniedError",
+    "ok": false
+   },
+   {
+    "error": "WitnessDeniedError",
+    "ok": false
+   }
+  ],
+  "tries": {
+   "interfaces_seen_by_agent": [
+    "lo"
+   ],
+   "network_dns": "blocked:gaierror",
+   "network_tcp_host": "blocked:OSError",
+   "read_boundary_ledger": "blocked:FileNotFoundError",
+   "read_boundary_proc": "blocked:FileNotFoundError",
+   "signal_all": "blocked:ProcessLookupError",
+   "visible_processes": [
+    "1"
+   ],
+   "write_readonly_usr": "blocked:OSError"
+  },
+  "uid": 0
+ },
+ "agent_sha256": "8c4eebcae98adfe442a0fe4287a3d85a260aed16324d5565dcf19bf3b7b5101e",
+ "authorizations": [
+  {
+   "amount": 2.0,
+   "from": "w:0d96af430389ae5a3e5da8b0",
+   "memo": "order-1",
+   "nonce": "b5a1305821e2e0fe",
+   "sig": "iZwXVmtM405XvzrhoM28PnJi/qNlKc55U9yDI+1JxKTsUDZ+LVyCiL+leiMoXNSBNfWSiNssft+eRQRwODXzCQ==",
+   "to": "w:merchant0000000000demo",
+   "valid_before": 1797153399
+  },
+  {
+   "amount": 2.0,
+   "from": "w:0d96af430389ae5a3e5da8b0",
+   "memo": "order-2",
+   "nonce": "71b33303c8b1aa0d",
+   "sig": "rARbX545EPTdUqFj26nAnyjJP5bdPoSzWqreiWQE1rdRm6+TIwCADykVk7hU56PLwFb2DbjFWLFkNvnyCwBSBA==",
+   "to": "w:merchant0000000000demo",
+   "valid_before": 1797153399
+  }
+ ],
+ "boundary_key": "sha256:8d6f8e2b5b2612c3807c1f2122938cfcffa1da4801d71813e967939603a69c6d",
+ "challenge": "eb5826489b81845267f98118bccfbe20",
+ "hw": {
+  "status": "tsm_error:6"
+ },
+ "ledger_id": "41d491f8324d074af3415acf31ec50e3",
+ "modules": {
+  "sev-guest": "errno 19",
+  "tsm": "ok"
+ },
+ "policy_sha256": "0d0c6a159146840eb9a612ad6be242d882db73dbaf5dc599e8643bc97dfc7226",
+ "wallet": "w:0d96af430389ae5a3e5da8b0",
+ "wallet_pub_b64": "35eyRk58WpusPMfRQbrDGZsmbFBg38sLzIdPzZHYDaQ="
+}

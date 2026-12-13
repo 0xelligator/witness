@@ -11,7 +11,7 @@
 
 Signed, offline-verifiable receipts for what an AI agent actually did.
 
-<p align="center"><a href="#try-to-break-this">Try to break it</a> · <a href="#threat-model">Threat model</a> · <a href="#limits">Limits</a> · <a href="#sdk">SDK</a> · <a href="#roadmap">Roadmap</a> · <a href="SECURITY.md">Security</a></p>
+<p align="center"><a href="#try-to-break-this">Try to break it</a> · <a href="#evidence-from-real-hardware">Hardware evidence</a> · <a href="#threat-model">Threat model</a> · <a href="#limits">Limits</a> · <a href="#sdk">SDK</a> · <a href="#roadmap">Roadmap</a> · <a href="SECURITY.md">Security</a></p>
 
 Agent logs record what the agent says happened. They don't prove the agent was allowed to do it, and they don't prove it happened at all. WITNESS puts a boundary process between the agent and its tools. The agent sends an intent, and the boundary checks it against a signed authority envelope, runs the tool itself, hashes the real output and appends an Ed25519-signed receipt to a hash chain. Anyone can check the chain later with one Python file and no network.
 
@@ -67,6 +67,52 @@ Open an issue if you manage any of these.
 3. Delegate A to B to C so that C ends up with a host, command or budget that B doesn't hold.
 4. Get the boundary to sign `decision: "allowed"` for an action it didn't run, or with a `result_hash` that isn't the hash of the real output.
 
+## Two-phase receipts
+
+With `two_phase=True` the boundary signs a `prepare` receipt before the tool runs and an `execute` receipt after, linked by an `op_id` the boundary chooses. A crash in between leaves a signed preparation with no result instead of a silent gap. While an operation is open its amount stays reserved, so a restart cannot spend it twice.
+
+`orphans()` lists open operations. `recover(op_id, "released" | "charged", note)` closes one with a receipt marked `asserted_by: operator`: the verifier reports it as the operator's word, not as proof. `judge_phases()` re-derives every pairing from signed fields only and flags an execute without a prepare, a duplicate execute, a recovery after an execute, and an orphan in the middle of the chain, not only at its end.
+
+## Measured confinement
+
+A receipt proves what went through the boundary. It does not prove that nothing went around it. `record_confinement()` measures the agent's cage from outside, through `/proc`: its namespaces (user, net, mount, pid, ipc, uts), network interfaces, mounts and their devices, open descriptors, process group and session, and the hash of the agent program. Only raw facts are signed. `judge_completeness()` recomputes the verdict, `complete_relative_to_measured_cage`, and names what failed otherwise (a shared network namespace, a host device mounted writable, a shared session through which signals reach the boundary).
+
+On its own this is still the operator's measurement. The next section removes that.
+
+## Hardware attestation (AMD SEV-SNP)
+
+`launcher/` builds a small boot image whose only process is the boundary. It has no shell, no login and no network device. At start it creates the receipt key in memory, builds the agent's cage itself, measures it before and after the agent's actions, then asks the AMD Secure Processor for a report whose `REPORT_DATA` binds a challenge chosen by the verifier, the receipt key, the ledger id, the policy hash, and the head and length of the receipt chain.
+
+The image is booted with measured direct boot, so the launch measurement covers the firmware, the kernel, the command line and the image. `launcher/build_image.py` rebuilds the image from Ubuntu packages pinned by SHA-256 (`launcher/pins.json`) and prints the expected measurement. Two builds give the same bytes. Anyone can compute the measurement without trusting us or the host.
+
+`hwattest.verify_report()` checks, offline: the report signature against a VCEK chained to an AMD root pinned by fingerprint, the measurement, debug disabled, the requesting VMPL, and the binding. The verifier needs no network and accepts the receipt key only if the report binds it.
+
+## Evidence from real hardware
+
+`evidence/2026-12-12-amd-sev-snp/` holds two runs on an AMD EPYC 8024P (bare metal, Linux 7.0 host, QEMU 10.2.1). The measurements were predicted from files before the run. Both matched to the byte.
+
+```bash
+pip install -e .
+python evidence/2026-12-12-amd-sev-snp/check.py
+# 6/6: both reports genuine and as predicted; image B judged as A refused,
+# stale challenge refused, unpinned AMD root refused, B's receipts with A's report refused
+```
+
+The pinned root is AMD's ARK-Genoa. The same certificate is published by google/go-sev-guest (`verify/trust/ask_ark_genoa.pem`). These two runs predate the reproducible build: their images cannot be rebuilt from this repository, only verified against the measurements recorded before the run.
+
+## Agent wallets (experimental)
+
+The launcher can also create a wallet key inside the attested image. Only the boundary's payment executor can use it, and the report binds the wallet address. Each payment is signed between a `prepare` and an `execute` receipt, carries its receipt reference in the memo and a `valid_before` deadline, and leaves the image only as a signed authorization for a facilitator to settle.
+
+`launcher/verify_launch.py` then gives one verdict over four things: the launch, the receipts, the cage, and the money. Every transfer out of the wallet on the public log must match a receipt, and every receipted payment must be on the log, still pending before its deadline, or expired with no money moved. A ledger with its tail cut off no longer matches the report.
+
+```bash
+python launcher/test_launch.py
+# 12/12 on a real emulated run; the AMD signature is simulated there, see Limits
+```
+
+The settlement log here is a local simulation. A plain reconciliation between a ledger and receipts gives the same money verdicts; what WITNESS adds is that the key, the cage and the receipts are bound to one attested launch.
+
 ## Threat model
 
 The agent is untrusted and controls every field of its intent. Anyone can edit a bundle after export. The boundary host and its signing key are trusted.
@@ -95,7 +141,11 @@ Intents and handler outputs are limited to 32 levels of nesting and 64 KB, so th
 
 A receipt proves the boundary saw a given output. It can't prove the outside world behaved honestly, for example that a remote API told the truth.
 
-A bundle can't prove it is the latest export of its ledger. If freshness matters, publish the head hash somewhere you control.
+A bundle can't prove it is the latest export of its ledger. If freshness matters, publish the head hash somewhere you control. Inside an attested launch, the report binds the head at the time of the report; an agent that runs for a long time needs a report per checkpoint.
+
+SEV-SNP limits. At VMPL0 the guest kernel holds the keys: an agent that exploits a kernel bug escapes the cage and the guarantee. The report attests the launch, not every instruction afterwards. Side channels on SEV-SNP are out of scope. Many rented EPYC servers have SEV disabled in firmware; check `launcher/check_snp.sh` before anything else.
+
+The wallet test and the full-verdict test use a simulated AMD signature, because emulation produces no hardware report. The two real runs above predate the wallet. A hardware run of the current image is the next step.
 
 One ledger should serve one root authority. Budgets are only shared between boundaries writing to the same ledger.
 
@@ -148,15 +198,15 @@ Add `--expect-ledger <id>` to refuse a bundle exported from any other ledger.
 
 ## Roadmap
 
-Nothing below is implemented yet. It is the order things will land in.
+**v0.2 (this release).** Two-phase receipts with reservations and orphan detection. Measured confinement. Offline SEV-SNP verification. A reproducible measured launcher with the cage inside the attested image. Evidence from real hardware. Agent wallets, experimental.
 
-**v0.2.** Two-phase receipts: a signed `pending` receipt before the tool runs and a result receipt after, so a crash in between leaves evidence instead of a gap, and a restart reconciles it. `anchor()`: publish the Merkle root of the ledger somewhere public, which answers the freshness problem above. `SPEC.md` with test vectors, so the format can be implemented without reading this code. Receipts that can carry several signatures, each naming its algorithm.
+**Next.** A hardware run of the current image (cage and wallet). The boundary above the guest kernel, at VMPL0 through an SVSM, so a kernel exploit cannot reach the keys. Reports at checkpoints for long runs. `anchor()`, `SPEC.md` with test vectors, and receipts with several signatures.
 
 **v0.3.** An MCP server, so any MCP agent can go through a boundary without code changes. Optional hybrid signatures, Ed25519 plus SLH-DSA, for receipts that have to hold for years. SLH-DSA rests on hash functions only, and WITNESS picks the wider safety margin.
 
 **v0.4.** Several independent witnesses co-signing the same receipt. A verifier that runs in the browser.
 
-**v1.0.** Proof of bounded agency: a signed manifest of the whole perimeter (isolated environment, network egress only through the boundary), so a bundle shows not only what the agent did but that it could not have done anything else.
+**v1.0.** Proof of bounded agency: a bundle that shows not only what the agent did but that it could not have done anything else. v0.2 is a first version of it, relative to a measured cage and with the guest kernel trusted.
 
 ## Colophon
 

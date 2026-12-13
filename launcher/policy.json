@@ -1,0 +1,1 @@
+{"agent":"/agent/agent.py","allowed_destinations":["w:merchant0000000000demo"],"budget":5,"cage":"user+net+mnt+pid+ipc+uts,tmpfs-root,ro-binds,new-session","max_per_payment":3,"network":false,"payment_validity_seconds":600,"schema":"witness-launch-policy-4","shell":false,"tools":["echo","payment:transfer"],"wallet":"born-in-launch"}

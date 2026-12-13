@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import math
 import os
@@ -30,8 +31,28 @@ from .verifier import GENESIS_HASH
 
 try:
     import fcntl
-except ImportError:  # Windows: only the in-process lock applies
+except ImportError:
     fcntl = None  # type: ignore[assignment]
+try:
+    import msvcrt  # Windows: byte-range lock on the .lock file
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
+
+# LK_LOCK retries about 10 s, then raises one of these when another process still holds the lock.
+_CONTENTION_ERRNOS = {getattr(errno, "EDEADLOCK", 36), errno.EACCES}
+
+
+def _msvcrt_lock(lock_file: Any) -> None:
+    """Wait like flock does while the lock is held elsewhere; raise at once on any other error."""
+    while True:
+        lock_file.seek(0)
+        try:
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+            return
+        except OSError as exc:
+            if exc.errno not in _CONTENTION_ERRNOS:
+                raise
+
 
 ToolHandler = Callable[[dict[str, Any]], Any]
 ToolValidator = Callable[[dict[str, Any], dict[str, Any], float], None]
@@ -173,7 +194,9 @@ class Witness:
         tool_handlers: dict[str, ToolHandler] | None = None,
         tool_validators: dict[str, ToolValidator] | None = None,
         ledger_id: str | None = None,
+        two_phase: bool = False,
     ) -> None:
+        self.two_phase = bool(two_phase)
         if sandbox_dir is None or ledger_path is None:
             raise ValueError("sandbox_dir and ledger_path are required and must not overlap")
         self.sandbox_dir = Path(sandbox_dir).resolve()
@@ -231,21 +254,31 @@ class Witness:
         self._revoked: dict[str, str] = {}
         self._spent: dict[str, float] = {}
         self._allowed_receipts: set[str] = set()
+        self._pending: dict[str, dict[str, Any]] = {}  # prepare receipt hash -> the prepare receipt
         self._last_line = b""
 
     @contextmanager
     def _locked(self) -> Iterator[None]:
         with self._thread_lock:
             self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
-            lock_file = open(self.ledger_path.with_name(self.ledger_path.name + ".lock"), "a")
-            try:
+            if fcntl is None and msvcrt is None:
+                # Without a cross-process lock, two boundaries on one ledger corrupt the chain. Refuse.
+                raise RuntimeError("no cross-process file lock on this platform; refusing to write the ledger")
+            lock_path = self.ledger_path.with_name(self.ledger_path.name + ".lock")
+            with lock_path.open("a+b") as lock_file:
                 if fcntl is not None:
                     fcntl.flock(lock_file, fcntl.LOCK_EX)
-                yield
-            finally:
-                if fcntl is not None:
-                    fcntl.flock(lock_file, fcntl.LOCK_UN)
-                lock_file.close()
+                else:
+                    _msvcrt_lock(lock_file)
+                # Released only once acquired (an error above leaves nothing to release).
+                try:
+                    yield
+                finally:
+                    if fcntl is not None:
+                        fcntl.flock(lock_file, fcntl.LOCK_UN)
+                    else:
+                        lock_file.seek(0)
+                        msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
 
     def _sync(self) -> None:
         """Replay receipts appended since the last read (by us or another process)."""
@@ -260,16 +293,29 @@ class Witness:
         if data and not data.endswith(b"\n"):
             raise RuntimeError("ledger ends with a partial line; refusing to continue")
         for raw in data.split(b"\n")[:-1]:
-            r = json.loads(raw)
+            try:
+                r = json.loads(raw)
+                if not isinstance(r, dict) or not {"seq", "prev_hash", "ledger_id", "receipt_hash"} <= r.keys():
+                    raise ValueError("missing fields")
+            except ValueError as exc:
+                raise RuntimeError(f"ledger has a malformed line after seq {self._seq}; refusing to continue") from exc
             if r["seq"] != self._seq + 1 or r["prev_hash"] != self._prev_hash:
                 raise RuntimeError(f"ledger is not a valid chain at seq {r.get('seq')}")
             if self._ledger_id is None:
                 self._ledger_id = r["ledger_id"]
             elif r["ledger_id"] != self._ledger_id:
                 raise RuntimeError("ledger mixes several ledger_id values")
+            if r.get("prepares") is not None:
+                self._pending.pop(r["prepares"], None)  # resolved by an execute-phase or recover-phase receipt
             if r.get("kind") == "revocation":
                 ref = r["revoked_authority_ref"]
                 self._revoked.setdefault(ref, r["ts"])
+            elif r.get("decision") == "prepared":
+                self._pending[r["receipt_hash"]] = r
+            elif r.get("decision") == "recovered":
+                if r.get("resolution") == "charged":
+                    for ref in r["authority_chain"]:
+                        self._spent[ref] = self._spent.get(ref, 0) + r["amount_eur"]
             elif r.get("decision") == "allowed":
                 for ref in r["authority_chain"]:
                     self._spent[ref] = self._spent.get(ref, 0) + r["amount_eur"]
@@ -283,6 +329,10 @@ class Witness:
         with self._locked():
             self._sync()
             return self._spent.get(authority_ref or self.envelope.authority_ref, 0)
+
+    def _reserved(self, authority_ref: str) -> float:
+        """Amount held by prepared operations that never got an execute-phase receipt (in flight or crashed)."""
+        return sum(r["amount_eur"] for r in self._pending.values() if authority_ref in r["authority_chain"])
 
     def _append(self, payload: dict[str, Any]) -> dict[str, Any]:
         ledger_id = self._ledger_id or self._requested_ledger_id or secrets.token_hex(16)
@@ -308,7 +358,57 @@ class Witness:
         self._prev_hash = receipt["receipt_hash"]
         if receipt.get("decision") == "allowed":
             self._allowed_receipts.add(receipt["receipt_hash"])
+        if receipt.get("decision") == "prepared":
+            self._pending[receipt["receipt_hash"]] = receipt
+        elif receipt.get("prepares") is not None:
+            self._pending.pop(receipt["prepares"], None)  # resolved by an execute-phase or recover-phase receipt
         return receipt
+
+    # ----- confinement evidence
+
+    def record_confinement(self, agent_pid: int, agent_path_in_cage: str | None = None) -> dict[str, Any]:
+        """Measure the agent's cage from outside and sign the raw facts. The verdict is left to the verifier."""
+        from .confinement import measure
+        facts = measure(agent_pid, agent_path_in_cage)
+        with self._locked():
+            self._sync()
+            return self._append({"kind": "confinement", "facts": facts})
+
+    # ----- recovery of orphan preparations
+
+    def orphans(self) -> list[dict[str, Any]]:
+        """Prepared operations with no execute-phase and no recover-phase receipt (in flight or crashed)."""
+        with self._locked():
+            self._sync()
+            return [dict(r) for r in self._pending.values()]
+
+    def recover(self, op_id: str, resolution: str, note: str = "") -> dict[str, Any]:
+        """Close an orphan preparation with a signed receipt. Operator-only: not reachable through execute().
+
+        resolution "released": the operator states that nothing ran; the reservation is freed.
+        resolution "charged": the operator states that the effect happened; the amount is spent.
+        The receipt records that the operator made this claim. The boundary did not observe the outcome."""
+        if resolution not in ("released", "charged"):
+            raise ValueError("resolution must be 'released' or 'charged'")
+        with self._locked():
+            self._sync()
+            prep = next((r for r in self._pending.values() if r.get("op_id") == op_id), None)
+            if prep is None:
+                raise ValueError(f"no orphan preparation with op_id {op_id!r}")
+            receipt = self._append({
+                "kind": "action", "authority_ref": prep["authority_ref"],
+                "root_authority_ref": prep["root_authority_ref"], "authority_chain": prep["authority_chain"],
+                "actor_ref": prep["actor_ref"], "hop_count": prep["hop_count"], "parent_receipt_hash": None,
+                "intent": prep["intent"], "amount_eur": prep["amount_eur"], "execution_mode": "boundary_executes",
+                "decision": "recovered", "phase": "recover", "op_id": op_id, "prepares": prep["receipt_hash"],
+                "resolution": resolution, "asserted_by": "operator", "note": _clean(note),
+                "execution_duration_ms": 0.0,
+                "result_hash": sha256_prefixed(canonical_json({"recovered": op_id, "resolution": resolution})),
+                "result_summary": _clean(f"recovered: {resolution}")})
+            if resolution == "charged":
+                for ref in prep["authority_chain"]:
+                    self._spent[ref] = self._spent.get(ref, 0) + prep["amount_eur"]
+            return receipt
 
     # ----- revocation and export
 
@@ -522,7 +622,7 @@ class Witness:
             for e in env.chain():
                 if amount > e.budget["max_per_action"]:
                     deny(f"amount above max_per_action of {e.agent_id}", "BUDGET_EXCEEDED")
-                if self._spent.get(e.authority_ref, 0) + amount > e.budget["max_total"]:
+                if self._spent.get(e.authority_ref, 0) + self._reserved(e.authority_ref) + amount > e.budget["max_total"]:
                     deny(f"total budget of {e.agent_id} exceeded", "BUDGET_EXCEEDED")
 
             scope = next((s for s in env.scopes if s.get("tool") == tool), None)
@@ -551,6 +651,16 @@ class Witness:
                     runner = lambda: self._run_handler(tool, params)
             except _Denied as d:
                 deny(d.reason, d.error_code)
+
+            if self.two_phase:
+                # Phase 1: sign and persist the intent BEFORE anything runs. The phase, the operation id
+                # and the link are set here by the boundary, never taken from the caller.
+                op_id = secrets.token_hex(16)
+                prep = self._append({**base, "decision": "prepared", "phase": "prepare", "op_id": op_id,
+                                     "execution_duration_ms": 0.0,
+                                     "result_hash": sha256_prefixed(canonical_json({"prepared": op_id})),
+                                     "result_summary": _clean(f"prepared: {tool}")})
+                base = {**base, "phase": "execute", "op_id": op_id, "prepares": prep["receipt_hash"]}
 
             try:
                 result, summary = runner()

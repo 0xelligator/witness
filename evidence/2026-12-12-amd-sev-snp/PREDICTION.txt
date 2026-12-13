@@ -1,0 +1,7 @@
+Expected SEV-SNP launch measurements, computed BEFORE the real run (2026-12-12 23:34 Paris).
+Tool: sev-snp-measure 0.0.13, --mode snp --vcpus 1 --vcpu-type EPYC-v4 --vmm-type QEMU --append "console=ttyS0 quiet panic=-1"
+Firmware: ovmf-amdsev 2025.11-3ubuntu7.4, OVMF.amdsev.fd sha256 2d8ebdf48f7f3832462642052ef0dccf5c846b98ba523dc122679f527bd7b83c
+Kernel and images unchanged (see SHA256SUMS).
+A cd15b192aebecfc8f69dcb787fd949539026e9abb1352555827af342e351dd31e2ad45a10d91250c7bf9710506b30711
+B 3b592fd9cdd901b3194abe5abfcd0455d36838d0c0fc4211be608ce2776491c1431cfb7a9b7218d07fb24d6bc1c52b1d
+Reason for new firmware: ovmf 2024.02-2ubuntu0.10 stops at the APIC page (0xfee00000) under QEMU 10.2.1 / Linux 7.0 host.

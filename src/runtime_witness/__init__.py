@@ -3,6 +3,8 @@
 from .boundary import Witness, WitnessDeniedError
 from .bundle import export_bundle, verify_bundle
 from .canonical import canonical_json, key_fingerprint, sha256_prefixed
+from .phases import judge_phases
+from .confinement import judge_completeness
 from .envelope import AuthorityAmplificationError, AuthorityEnvelope
 
 __all__ = [
@@ -12,6 +14,8 @@ __all__ = [
     "WitnessDeniedError",
     "canonical_json",
     "export_bundle",
+    "judge_phases",
+    "judge_completeness",
     "key_fingerprint",
     "sha256_prefixed",
     "verify_bundle",
