@@ -28,3 +28,8 @@ jobs:
           python verify.py examples/bundle/ --expect-key "$FP"
           ! python verify.py examples/bundle-tampered/ --expect-key "$FP"
           ! python verify.py examples/bundle-forged/ --expect-key "$FP"
+      - name: verify the hardware evidence of 2026-12-12 offline
+        run: python evidence/2026-12-12-amd-sev-snp/check.py
+      - name: full-verdict checks on the emulated launch
+        run: python launcher/test_launch.py
+        
