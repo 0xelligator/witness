@@ -1,0 +1,7 @@
+Expected SEV-SNP launch measurement of the launcher image (cage + wallet), computed before the hardware run
+(2026-12-13 10:40 Paris) by launcher/build_image.py from the v0.2.0 sources and the pinned Ubuntu packages.
+E adb67fee3ac485a7e321afbec880303cd3469aee687668306f156e0038de7832e55f23c11dd4d20e1ccb73bea63190f3
+initrd sha256 ef18dac2cda5b3054046b9064f78ce183da8aba2820745037bb7a10ccdd74d29 (two independent rebuilds identical)
+Firmware OVMF.amdsev.fd 2d8ebdf48f7f3832462642052ef0dccf5c846b98ba523dc122679f527bd7b83c (ovmf-amdsev 2025.11-3ubuntu7.4)
+Kernel vmlinuz-6.8.0-31-generic cee36e261749483e951c8229eb1aeeb768af6c28f493421a52b3916885ce913f
+Options: 1 vCPU, EPYC-v4, QEMU, kernel-hashes=on, append "console=ttyS0 quiet panic=-1"

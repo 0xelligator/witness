@@ -11,11 +11,11 @@
 
 Signed, offline-verifiable receipts for what an AI agent actually did.
 
-<p align="center"><a href="#try-to-break-this">Try to break it</a> · <a href="#evidence-from-real-hardware">Hardware evidence</a> · <a href="#threat-model">Threat model</a> · <a href="#limits">Limits</a> · <a href="#sdk">SDK</a> · <a href="#roadmap">Roadmap</a> · <a href="SECURITY.md">Security</a></p>
+<p align="center"><a href="#try-to-break-this">Try to break it</a> · <a href="#evidence-from-real-hardware">Hardware evidence</a> · <a href="#independent-checkpoints-experimental">Checkpoints</a> · <a href="#threat-model">Threat model</a> · <a href="#limits">Limits</a> · <a href="#sdk">SDK</a> · <a href="#roadmap">Roadmap</a> · <a href="SECURITY.md">Security</a></p>
 
 Agent logs record what the agent says happened. They don't prove the agent was allowed to do it, and they don't prove it happened at all. WITNESS puts a boundary process between the agent and its tools. The agent sends an intent, and the boundary checks it against a signed authority envelope, runs the tool itself, hashes the real output and appends an Ed25519-signed receipt to a hash chain. Anyone can check the chain later with one Python file and no network.
 
-It is not another audit log. The boundary runs the tool itself, so there is nothing for the agent to misreport.
+It is not another audit log. The boundary runs the tool itself and hashes its returned output rather than accepting an agent's report. The guarantee depends on the boundary, its key and the tool's semantics.
 
 <p align="center"><img src="assets/architecture.svg" alt="Agent sends an intent to the boundary, which checks it, runs the tool, signs the result into the ledger; bundles are verified offline" width="100%"></p>
 
@@ -67,9 +67,18 @@ Open an issue if you manage any of these.
 3. Delegate A to B to C so that C ends up with a host, command or budget that B doesn't hold.
 4. Get the boundary to sign `decision: "allowed"` for an action it didn't run, or with a `result_hash` that isn't the hash of the real output.
 
+## Reproduce everything
+
+```bash
+pip install -e ".[dev]"
+python reproduce.py
+```
+
+One command runs every public check offline: the example bundles, the AMD SEV-SNP evidence, the full verdict on an emulated launch, and the test suite. Each line says what kind of evidence it rests on (real hardware, emulation with a simulated AMD signature, or unit tests).
+
 ## Two-phase receipts
 
-With `two_phase=True` the boundary signs a `prepare` receipt before the tool runs and an `execute` receipt after, linked by an `op_id` the boundary chooses. A crash in between leaves a signed preparation with no result instead of a silent gap. While an operation is open its amount stays reserved, so a restart cannot spend it twice.
+With `two_phase=True` the boundary signs a `prepare` receipt before the tool runs and an `execute` receipt after, linked by an `op_id` the boundary chooses. A crash in between leaves a signed preparation with no result instead of a silent gap. The preparation is not proof that the effect occurred: a crash can leave an unresolved operation even when an external effect happened. While an operation is open its amount stays reserved, so a restart cannot spend it twice.
 
 `orphans()` lists open operations. `recover(op_id, "released" | "charged", note)` closes one with a receipt marked `asserted_by: operator`: the verifier reports it as the operator's word, not as proof. `judge_phases()` re-derives every pairing from signed fields only and flags an execute without a prepare, a duplicate execute, a recovery after an execute, and an orphan in the middle of the chain, not only at its end.
 
@@ -81,11 +90,11 @@ On its own this is still the operator's measurement. The next section removes th
 
 ## Hardware attestation (AMD SEV-SNP)
 
-`launcher/` builds a small boot image whose only process is the boundary. It has no shell, no login and no network device. At start it creates the receipt key in memory, builds the agent's cage itself, measures it before and after the agent's actions, then asks the AMD Secure Processor for a report whose `REPORT_DATA` binds a challenge chosen by the verifier, the receipt key, the ledger id, the policy hash, and the head and length of the receipt chain.
+`launcher/` builds a small boot image whose initial process is the boundary; it launches the confined agent itself. It has no shell, no login and no network device. At start it creates the receipt key in memory, builds the agent's cage itself, measures it before and after the agent's actions, then asks the AMD Secure Processor for a report whose `REPORT_DATA` binds a challenge chosen by the verifier, the receipt key, the ledger id, the policy hash, and the head and length of the receipt chain.
 
 The image is booted with measured direct boot, so the launch measurement covers the firmware, the kernel, the command line and the image. `launcher/build_image.py` rebuilds the image from Ubuntu packages pinned by SHA-256 (`launcher/pins.json`) and prints the expected measurement. Two builds give the same bytes. Anyone can compute the measurement without trusting us or the host.
 
-`hwattest.verify_report()` checks, offline: the report signature against a VCEK chained to an AMD root pinned by fingerprint, the measurement, debug disabled, the requesting VMPL, and the binding. The verifier needs no network and accepts the receipt key only if the report binds it.
+`hwattest.verify_report()` checks, offline: the report signature against a VCEK chained to an AMD root pinned by fingerprint, the measurement, debug disabled, the requesting VMPL, and the binding. The verifier needs no network and accepts the receipt key only if the report binds it. The report binds the launch and the stated evidence, not every instruction executed afterwards.
 
 ## Evidence from real hardware
 
@@ -98,7 +107,15 @@ python evidence/2026-12-12-amd-sev-snp/check.py
 # stale challenge refused, unpinned AMD root refused, B's receipts with A's report refused
 ```
 
-The pinned root is AMD's ARK-Genoa. The same certificate is published by google/go-sev-guest (`verify/trust/ask_ark_genoa.pem`). These two runs predate the reproducible build: their images cannot be rebuilt from this repository, only verified against the measurements recorded before the run.
+`evidence/2026-12-13-amd-sev-snp-cage-wallet/` holds a run of the current launcher image on the same chip model: the agent in its cage, the wallet born in the launch, payment deadlines, and the receipt chain head bound in the report. The image was rebuilt from pinned public packages and its measurement predicted before the run; they matched to the byte.
+
+```bash
+python evidence/2026-12-13-amd-sev-snp-cage-wallet/check.py
+# 11/11: full verdict agent_spending_fully_accounted on the real report (4 of 5 spent; over-budget,
+# forbidden payee and oversize payments never signed; six escape attempts blocked), and ten altered inputs refused
+```
+
+The settlement log of that run is simulated: no real money moved. The pinned root is AMD's ARK-Genoa. The same certificate is published by google/go-sev-guest (`verify/trust/ask_ark_genoa.pem`). These two runs predate the reproducible build: their images cannot be rebuilt from this repository, only verified against the measurements recorded before the run.
 
 ## Agent wallets (experimental)
 
@@ -111,7 +128,29 @@ python launcher/test_launch.py
 # 12/12 on a real emulated run; the AMD signature is simulated there, see Limits
 ```
 
-The settlement log here is a local simulation. A plain reconciliation between a ledger and receipts gives the same money verdicts; what WITNESS adds is that the key, the cage and the receipts are bound to one attested launch.
+The same verdict on real hardware is in the evidence above.
+
+The settlement log here is a local simulation. For that log and the declared wallet, the verifier reconciles the recorded transfers with the receipts; it does not establish the completeness of an arbitrary external payment rail. A plain reconciliation between a ledger and receipts gives the same money verdicts; what WITNESS adds is that the key, the cage and the receipts are bound to one attested launch.
+
+## Independent checkpoints (experimental)
+
+A bundle cannot prove it is the latest export of its ledger, and an operator who controls the only copy can cut its tail or keep two histories. `runtime_witness.checkpoints` adds observers. Each observer verifies the full bundle against the pinned boundary key and ledger id, keeps the last state it accepted in a durable SQLite transaction, refuses a shorter or diverging history, and only then signs a checkpoint bound to a challenge chosen by the verifier.
+
+`verify_quorum()` counts valid signatures from distinct pinned observers on the same checkpoint. With four observers and at most one faulty, two quorums of three overlap on an honest observer, so two incompatible histories cannot both reach the threshold from an agreed prefix.
+
+Compact checkpoints add the RFC 9162 Merkle root of the exact receipt lines. `verify_compact_successor()` checks that a later checkpoint extends a trusted earlier one with a consistency proof of a few hashes (416 bytes from 7,500 to 10,000 receipts), without the receipts. The tests check the tree against an independent implementation of RFC 9162 for every size up to 69 and every prefix up to 128.
+
+Cosigned checkpoints and Merkle consistency proofs are not new; certificate transparency logs use both. What this adds is the binding to WITNESS ledgers. The format is in `docs/CHECKPOINTS.md`. Observers run by one administrator prove nothing about that administrator.
+
+## Post-quantum hybrid signatures (experimental)
+
+Receipts are meant to serve as evidence for years. Ed25519 will not survive a large quantum computer, and AI-assisted cryptanalysis may shorten the timeline. With `pq_signing_key=MLDSA65PrivateKey.generate()` (cryptography 46 or later), the boundary signs every receipt and the manifest twice: Ed25519 and ML-DSA-65 (FIPS 204). The ML-DSA key fingerprint is written inside every signed body, so stripping the post-quantum signatures also breaks the Ed25519 ones, and an attacker who holds only the Ed25519 key cannot edit a hybrid bundle.
+
+```bash
+python verify.py bundle/ --expect-key sha256:<ed25519> --expect-pq-key sha256:<ml-dsa-65>
+```
+
+Pin the ML-DSA key too: an attacker with the Ed25519 key alone could rewrite the bundle as a classic, Ed25519-only one, and only the `--expect-pq-key` pin refuses that downgrade. ML-DSA signatures add about 4.4 KB per receipt. ML-DSA rests on lattices; a hash-based SLH-DSA variant, with a wider safety margin and larger signatures, is planned. The AMD report signature (ECDSA P-384) is AMD's choice and out of our hands.
 
 ## Threat model
 
@@ -145,7 +184,7 @@ A bundle can't prove it is the latest export of its ledger. If freshness matters
 
 SEV-SNP limits. At VMPL0 the guest kernel holds the keys: an agent that exploits a kernel bug escapes the cage and the guarantee. The report attests the launch, not every instruction afterwards. Side channels on SEV-SNP are out of scope. Many rented EPYC servers have SEV disabled in firmware; check `launcher/check_snp.sh` before anything else.
 
-The wallet test and the full-verdict test use a simulated AMD signature, because emulation produces no hardware report. The two real runs above predate the wallet. A hardware run of the current image is the next step.
+The emulated wallet test uses a simulated AMD signature. The hardware run of 2026-12-13 uses a genuine report, but its settlement log is simulated. One run, one chip model, and no third party has reproduced it yet.
 
 One ledger should serve one root authority. Budgets are only shared between boundaries writing to the same ledger.
 
@@ -198,13 +237,11 @@ Add `--expect-ledger <id>` to refuse a bundle exported from any other ledger.
 
 ## Roadmap
 
-**v0.2 (this release).** Two-phase receipts with reservations and orphan detection. Measured confinement. Offline SEV-SNP verification. A reproducible measured launcher with the cage inside the attested image. Evidence from real hardware. Agent wallets, experimental.
+**v0.2.** Two-phase receipts with reservations and orphan detection. Measured confinement. Offline SEV-SNP verification. A reproducible measured launcher with the cage inside the attested image. Evidence from real hardware. Agent wallets, experimental.
 
-**Next.** A hardware run of the current image (cage and wallet). The boundary above the guest kernel, at VMPL0 through an SVSM, so a kernel exploit cannot reach the keys. Reports at checkpoints for long runs. `anchor()`, `SPEC.md` with test vectors, and receipts with several signatures.
+**v0.3.** Independent checkpoints: observer cosignatures, quorums, compact Merkle consistency proofs. Hybrid Ed25519 + ML-DSA-65 signatures. One-command reproduction. A hardware run of the launcher with cage and wallet.
 
-**v0.3.** An MCP server, so any MCP agent can go through a boundary without code changes. Optional hybrid signatures, Ed25519 plus SLH-DSA, for receipts that have to hold for years. SLH-DSA rests on hash functions only, and WITNESS picks the wider safety margin.
-
-**v0.4.** Several independent witnesses co-signing the same receipt. A verifier that runs in the browser.
+**Next, not implemented.** The boundary above the guest kernel, at VMPL0 through an SVSM, so a kernel exploit cannot reach the keys. Reports at checkpoints for long runs. Observers run by independent parties. An SLH-DSA variant of the hybrid signatures. An MCP server, so any MCP agent can go through a boundary without code changes. A verifier that runs in the browser. `SPEC.md` with test vectors.
 
 **v1.0.** Proof of bounded agency: a bundle that shows not only what the agent did but that it could not have done anything else. v0.2 is a first version of it, relative to a measured cage and with the guest kernel trusted.
 

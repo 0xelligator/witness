@@ -137,6 +137,40 @@ def _check_sig(public_key: Ed25519PublicKey, payload: str, signature: Any) -> bo
         return False
 
 
+PQ_ALG = "ml-dsa-65"
+PQ_KEY_FILE = "public_key_mldsa65.pem"
+
+
+def _load_pq_key(bdir: Path) -> Any:
+    """ML-DSA-65 public key of a hybrid bundle, or None if the bundle has none. Needs cryptography >= 46."""
+    path = bdir / PQ_KEY_FILE
+    if not path.exists():
+        return None
+    from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PublicKey
+    key = load_pem_public_key(path.read_bytes())
+    if not isinstance(key, MLDSA65PublicKey):
+        raise ValueError(f"{PQ_KEY_FILE} is not an ML-DSA-65 key")
+    return key
+
+
+def _pq_fingerprint(public_key: Any) -> str:
+    return sha256_prefixed(public_key.public_bytes(Encoding.Raw, PublicFormat.Raw))
+
+
+def _check_pq_sig(public_key: Any, payload: str, signature: Any) -> bool:
+    if public_key is None or not isinstance(signature, str) or not signature.startswith(PQ_ALG + ":"):
+        return False
+    encoded = signature.removeprefix(PQ_ALG + ":")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        if base64.b64encode(raw).decode("ascii") != encoded:
+            return False
+        public_key.verify(raw, payload.encode("utf-8"))
+        return True
+    except (InvalidSignature, ValueError):
+        return False
+
+
 def _strict_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     obj: dict[str, Any] = {}
     for key, value in pairs:
@@ -162,7 +196,8 @@ def _parse_ts(value: Any) -> datetime:
 # Bundle verification
 
 def verify_bundle(
-    bundle_dir: str | Path, expect_key: str | None = None, expect_ledger: str | None = None
+    bundle_dir: str | Path, expect_key: str | None = None, expect_ledger: str | None = None,
+    expect_pq_key: str | None = None,
 ) -> tuple[int, str]:
     bdir = Path(bundle_dir)
 
@@ -176,6 +211,15 @@ def verify_bundle(
 
     if not isinstance(public_key, Ed25519PublicKey):
         return EXIT_MALFORMED, "public_key.pem is not an Ed25519 key"
+    try:
+        pq_key = _load_pq_key(bdir)
+    except (OSError, ValueError, ImportError) as exc:
+        return EXIT_MALFORMED, f"Post-quantum key unusable: {exc}"
+    pq_fingerprint = _pq_fingerprint(pq_key) if pq_key is not None else None
+    # A hybrid bundle states its ML-DSA key inside every signed body, so removing the post-quantum
+    # signatures (a downgrade to Ed25519 only) breaks the Ed25519 signatures too.
+    if expect_pq_key is not None and pq_fingerprint != expect_pq_key:
+        return EXIT_INVALID, f"Post-quantum key mismatch: bundle has {pq_fingerprint}, expected {expect_pq_key}"
     fingerprint = key_fingerprint(public_key)
 
     # Key first: a forged bundle is always internally consistent, so nothing
@@ -190,13 +234,19 @@ def verify_bundle(
         return EXIT_MALFORMED, "manifest.json must be a JSON object"
     if manifest.get("schema") != BUNDLE_SCHEMA:
         return EXIT_MALFORMED, f"Unsupported bundle schema: {manifest.get('schema')!r}"
-    manifest_core = {k: v for k, v in manifest.items() if k != "signature"}
+    manifest_core = {k: v for k, v in manifest.items() if k not in ("signature", "pq_signature")}
     try:
         manifest_payload = canonical_json(manifest_core)
     except (TypeError, ValueError) as exc:
         return EXIT_MALFORMED, f"Manifest cannot be canonicalized: {exc}"
     if not _check_sig(public_key, manifest_payload, manifest.get("signature")):
         return EXIT_INVALID, "Invalid manifest signature (manifest was edited or re-signed)"
+    if manifest.get("pq_key") != pq_fingerprint:
+        return EXIT_INVALID, "Manifest post-quantum key does not match the bundle (stripped or swapped)"
+    if pq_key is not None and not _check_pq_sig(pq_key, manifest_payload, manifest.get("pq_signature")):
+        return EXIT_INVALID, "Invalid ML-DSA-65 manifest signature"
+    if pq_key is None and "pq_signature" in manifest:
+        return EXIT_INVALID, "Post-quantum signature without a post-quantum key"
     if manifest.get("key_fingerprint") != fingerprint:
         return EXIT_INVALID, "Manifest key_fingerprint does not match public_key.pem"
     # The manifest signs the exact bytes of the chain, so no byte can change.
@@ -250,7 +300,7 @@ def verify_bundle(
         if receipt.get("ledger_id") != ledger_id:
             return EXIT_INVALID, f"Receipt seq {seq} belongs to another ledger"
 
-        core = {k: v for k, v in receipt.items() if k not in ("receipt_hash", "signature")}
+        core = {k: v for k, v in receipt.items() if k not in ("receipt_hash", "signature", "pq_signature")}
         try:
             encoded = canonical_json(core)
         except (TypeError, ValueError) as exc:
@@ -259,6 +309,12 @@ def verify_bundle(
             return EXIT_INVALID, f"Tampering detected at seq {seq}: receipt content does not match receipt_hash"
         if not _check_sig(public_key, encoded, receipt.get("signature")):
             return EXIT_INVALID, f"Invalid Ed25519 signature at seq {seq}"
+        if receipt.get("pq_key") != pq_fingerprint:
+            return EXIT_INVALID, f"Receipt seq {seq} post-quantum key does not match the bundle (stripped or swapped)"
+        if pq_key is not None and not _check_pq_sig(pq_key, encoded, receipt.get("pq_signature")):
+            return EXIT_INVALID, f"Invalid ML-DSA-65 signature at seq {seq}"
+        if pq_key is None and "pq_signature" in receipt:
+            return EXIT_INVALID, f"Receipt seq {seq} has a post-quantum signature but the bundle has no post-quantum key"
 
         try:
             if receipt.get("kind") == "revocation":
@@ -299,8 +355,10 @@ def main(argv: list[str] | None = None) -> int:
         help="sha256:<hex> fingerprint of the boundary public key, obtained out of band",
     )
     parser.add_argument("--expect-ledger", metavar="LEDGER_ID", help="refuse a bundle from any other ledger")
+    parser.add_argument("--expect-pq-key", metavar="FINGERPRINT",
+                        help="require hybrid signatures under this ML-DSA-65 key (sha256:<hex>), obtained out of band")
     args = parser.parse_args(argv)
-    code, message = verify_bundle(args.bundle_dir, args.expect_key, args.expect_ledger)
+    code, message = verify_bundle(args.bundle_dir, args.expect_key, args.expect_ledger, args.expect_pq_key)
     print(message, file=sys.stdout if code == EXIT_OK else sys.stderr)
     return code
 

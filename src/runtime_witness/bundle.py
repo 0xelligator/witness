@@ -21,6 +21,7 @@ def export_bundle(
     signing_key: Ed25519PrivateKey,
     output_dir: str | Path,
     revocation_checkpoints: list[dict[str, Any]] | None = None,
+    pq_signing_key: Any = None,
 ) -> Path:
     # The manifest commits to the receipt count, the chain head and every
     # revocation, so none of them can be dropped without breaking its signature.
@@ -46,11 +47,23 @@ def export_bundle(
         "chain_sha256": sha256_prefixed(chain_bytes),
         "revocation_checkpoints": list(revocation_checkpoints or []),
     }
+    if pq_signing_key is not None:
+        from .verifier import PQ_ALG, _pq_fingerprint
+        manifest_core["pq_key"] = _pq_fingerprint(pq_signing_key.public_key())
     manifest = {**manifest_core, "signature": sign_ed25519(signing_key, canonical_json(manifest_core))}
+    if pq_signing_key is not None:
+        import base64
+        manifest["pq_signature"] = PQ_ALG + ":" + base64.b64encode(
+            pq_signing_key.sign(canonical_json(manifest_core).encode("utf-8"))).decode("ascii")
 
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     (out / "chain.jsonl").write_bytes(chain_bytes)
     (out / "public_key.pem").write_bytes(
         public_key.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
     )
+    pq_file = out / "public_key_mldsa65.pem"
+    if pq_signing_key is not None:
+        pq_file.write_bytes(pq_signing_key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+    elif pq_file.exists():
+        pq_file.unlink()
     return out

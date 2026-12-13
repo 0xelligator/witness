@@ -195,8 +195,18 @@ class Witness:
         tool_validators: dict[str, ToolValidator] | None = None,
         ledger_id: str | None = None,
         two_phase: bool = False,
+        pq_signing_key: Any = None,
     ) -> None:
         self.two_phase = bool(two_phase)
+        # Optional ML-DSA-65 key (cryptography >= 46): every receipt and the manifest are then signed twice.
+        self._pq_key = pq_signing_key
+        self._pq_fingerprint = None
+        if pq_signing_key is not None:
+            from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
+            from .verifier import _pq_fingerprint
+            if not isinstance(pq_signing_key, MLDSA65PrivateKey):
+                raise ValueError("pq_signing_key must be an ML-DSA-65 private key")
+            self._pq_fingerprint = _pq_fingerprint(pq_signing_key.public_key())
         if sandbox_dir is None or ledger_path is None:
             raise ValueError("sandbox_dir and ledger_path are required and must not overlap")
         self.sandbox_dir = Path(sandbox_dir).resolve()
@@ -344,8 +354,13 @@ class Witness:
             **payload,
             "prev_hash": self._prev_hash,
         }
+        if self._pq_fingerprint is not None:
+            payload["pq_key"] = self._pq_fingerprint  # signed by both keys, so the PQ signature cannot be stripped
         canonical = canonical_json(payload)  # if this raises, no state has changed
         receipt = {**payload, "receipt_hash": sha256_prefixed(canonical), "signature": sign_ed25519(self._private_key, canonical)}
+        if self._pq_key is not None:
+            import base64 as _b64
+            receipt["pq_signature"] = "ml-dsa-65:" + _b64.b64encode(self._pq_key.sign(canonical.encode("utf-8"))).decode("ascii")
         line = (json.dumps(receipt, ensure_ascii=False) + "\n").encode("utf-8")
         self._ledger_id = ledger_id
         self._seq += 1
@@ -428,7 +443,7 @@ class Witness:
     def export_bundle(self, output_dir: str | Path) -> Path:
         with self._locked():
             self._sync()
-            return export_bundle(self.ledger_path, self._private_key, output_dir)
+            return export_bundle(self.ledger_path, self._private_key, output_dir, pq_signing_key=self._pq_key)
 
     # ----- intent checks
 

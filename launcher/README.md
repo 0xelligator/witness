@@ -19,3 +19,5 @@ python build_image.py . ../src out/      # needs zstd, curl; sev-snp-measure for
 python run_qemu.py out/vmlinuz out/initrd.img run/
 python test_launch.py
 ```
+
+The image contains the SDK sources from `../src`, so the expected measurement changes with any change to them. `run_trial.sh` pins the image built from the v0.2.0 sources (initrd SHA-256 `ef18dac2…`, measurement `adb67fee…`). Rebuild and record a new prediction before a hardware run of any other version.
