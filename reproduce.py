@@ -20,6 +20,8 @@ GROUPS = [
      [[sys.executable, "evidence/2026-12-12-amd-sev-snp/check.py"]], [0]),
     ("AMD SEV-SNP run of 2026-12-13: cage and wallet", "genuine report from real hardware; settlement log simulated",
      [[sys.executable, "evidence/2026-12-13-amd-sev-snp-cage-wallet/check.py"]], [0]),
+    ("x402 payment of 2026-12-14 on Base Sepolia", "real test-network settlement; no hardware attestation",
+     [[sys.executable, "evidence/2026-12-14-x402-base-sepolia/check.py"]], [0]),
     ("Full verdict on an emulated launch", "real emulated run; AMD signature and settlement simulated",
      [[sys.executable, "launcher/test_launch.py"]], [0]),
     ("Checkpoints, Merkle proofs, SDK", "unit and property tests",

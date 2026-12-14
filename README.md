@@ -11,13 +11,28 @@
 
 Signed, offline-verifiable receipts for what an AI agent actually did.
 
-<p align="center"><a href="#try-to-break-this">Try to break it</a> · <a href="#evidence-from-real-hardware">Hardware evidence</a> · <a href="#independent-checkpoints-experimental">Checkpoints</a> · <a href="#threat-model">Threat model</a> · <a href="#limits">Limits</a> · <a href="#sdk">SDK</a> · <a href="#roadmap">Roadmap</a> · <a href="SECURITY.md">Security</a></p>
+<p align="center"><a href="#use-it-from-any-mcp-agent">MCP</a> · <a href="#try-to-break-this">Try to break it</a> · <a href="#evidence-from-real-hardware">Hardware evidence</a> · <a href="#independent-checkpoints-experimental">Checkpoints</a> · <a href="#threat-model">Threat model</a> · <a href="#limits">Limits</a> · <a href="#sdk">SDK</a> · <a href="#roadmap">Roadmap</a> · <a href="SECURITY.md">Security</a></p>
 
 Agent logs record what the agent says happened. They don't prove the agent was allowed to do it, and they don't prove it happened at all. WITNESS puts a boundary process between the agent and its tools. The agent sends an intent, and the boundary checks it against a signed authority envelope, runs the tool itself, hashes the real output and appends an Ed25519-signed receipt to a hash chain. Anyone can check the chain later with one Python file and no network.
 
 It is not another audit log. The boundary runs the tool itself and hashes its returned output rather than accepting an agent's report. The guarantee depends on the boundary, its key and the tool's semantics.
 
 <p align="center"><img src="assets/architecture.svg" alt="Agent sends an intent to the boundary, which checks it, runs the tool, signs the result into the ledger; bundles are verified offline" width="100%"></p>
+
+## Use it from any MCP agent
+
+```bash
+pip install "runtime-witness[mcp] @ git+https://github.com/0xelligator/witness"
+runtime-witness-mcp init            # key, policy.json, signed envelope, sandbox in ~/.witness
+```
+
+Then add the server to your MCP client (Cursor, VS Code, or any agent framework that speaks MCP):
+
+```json
+{ "mcpServers": { "witness": { "command": "runtime-witness-mcp", "args": ["serve"] } } }
+```
+
+The agent gets `run_command`, `fetch_url`, `pay` and `pay_x402` only if the envelope allows them, plus `budget` and `export_bundle`. The server adds no rules of its own: the signed envelope decides, every call leaves a receipt, and a restart does not reset the budget. Edit `~/.witness/policy.json`, run `runtime-witness-mcp init --reissue`, and verify what happened with `runtime-witness verify <bundle> --expect-key <fingerprint>`. Details and the isolation you still need are in [docs/MCP.md](docs/MCP.md); x402 payments in [docs/X402.md](docs/X402.md).
 
 ## What a receipt proves
 
@@ -74,7 +89,7 @@ pip install -e ".[dev]"
 python reproduce.py
 ```
 
-One command runs every public check offline: the example bundles, the AMD SEV-SNP evidence, the full verdict on an emulated launch, and the test suite. Each line says what kind of evidence it rests on (real hardware, emulation with a simulated AMD signature, or unit tests).
+One command runs every public check offline: the example bundles, the AMD SEV-SNP evidence, the x402 test-network payment, the full verdict on an emulated launch, and the test suite. Each line says what kind of evidence it rests on (real hardware, emulation with a simulated AMD signature, or unit tests).
 
 ## Two-phase receipts
 
@@ -116,6 +131,15 @@ python evidence/2026-12-13-amd-sev-snp-cage-wallet/check.py
 ```
 
 The settlement log of that run is simulated: no real money moved. The pinned root is AMD's ARK-Genoa. The same certificate is published by google/go-sev-guest (`verify/trust/ask_ark_genoa.pem`). These two runs predate the reproducible build: their images cannot be rebuilt from this repository, only verified against the measurements recorded before the run.
+
+`evidence/2026-12-14-x402-base-sepolia/` is a real payment on a test network: an agent bought a resource for 0.01 test USDC through the boundary (`x402:pay`), and the public x402 facilitator settled it on Base Sepolia ([transaction](https://sepolia.basescan.org/tx/0x84a6b01510009b047ade90ece67bc3a39fed1b1857847dc3dcd0c7aefb593798)). The receipt commits to the buyer's signed EIP-3009 authorization and to the settlement transaction.
+
+```bash
+python evidence/2026-12-14-x402-base-sepolia/check.py
+# 8/8 offline; then look the transaction up on the explorer
+```
+
+That run used an ordinary Windows machine, with no hardware attestation. The AMD runs and the x402 run are separate: no single run yet combines a hardware-bound wallet with a real settlement.
 
 ## Agent wallets (experimental)
 
@@ -184,7 +208,7 @@ A bundle can't prove it is the latest export of its ledger. If freshness matters
 
 SEV-SNP limits. At VMPL0 the guest kernel holds the keys: an agent that exploits a kernel bug escapes the cage and the guarantee. The report attests the launch, not every instruction afterwards. Side channels on SEV-SNP are out of scope. Many rented EPYC servers have SEV disabled in firmware; check `launcher/check_snp.sh` before anything else.
 
-The emulated wallet test uses a simulated AMD signature. The hardware run of 2026-12-13 uses a genuine report, but its settlement log is simulated. One run, one chip model, and no third party has reproduced it yet.
+The emulated wallet test uses a simulated AMD signature. The hardware run of 2026-12-13 uses a genuine report, but its settlement log is simulated. The x402 run of 2026-12-14 settled for real on a test network, without hardware attestation. One run of each, one chip model, and no third party has reproduced them yet.
 
 One ledger should serve one root authority. Budgets are only shared between boundaries writing to the same ledger.
 
@@ -241,7 +265,9 @@ Add `--expect-ledger <id>` to refuse a bundle exported from any other ledger.
 
 **v0.3.** Independent checkpoints: observer cosignatures, quorums, compact Merkle consistency proofs. Hybrid Ed25519 + ML-DSA-65 signatures. One-command reproduction. A hardware run of the launcher with cage and wallet.
 
-**Next, not implemented.** The boundary above the guest kernel, at VMPL0 through an SVSM, so a kernel exploit cannot reach the keys. Reports at checkpoints for long runs. Observers run by independent parties. An SLH-DSA variant of the hybrid signatures. An MCP server, so any MCP agent can go through a boundary without code changes. A verifier that runs in the browser. `SPEC.md` with test vectors.
+**v0.4.** An MCP server, so any MCP agent goes through a boundary without code changes. Payments to x402 sellers, with a real settlement on Base Sepolia. Tier 3 dispute test cases with hardware-attested completeness.
+
+**Next, not implemented.** One run that combines the hardware-bound wallet with a real settlement. The boundary above the guest kernel, at VMPL0 through an SVSM, so a kernel exploit cannot reach the keys. Reports at checkpoints for long runs. Observers run by independent parties. An SLH-DSA variant of the hybrid signatures. A verifier that runs in the browser. `SPEC.md` with test vectors.
 
 **v1.0.** Proof of bounded agency: a bundle that shows not only what the agent did but that it could not have done anything else. v0.2 is a first version of it, relative to a measured cage and with the guest kernel trusted.
 
