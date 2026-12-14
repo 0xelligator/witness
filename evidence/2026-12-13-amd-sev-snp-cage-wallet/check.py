@@ -3,6 +3,9 @@ born in the launch, on an AMD EPYC 8024P (bare metal, Linux 7.0 host, QEMU 10.2.
 
     python evidence/2026-12-13-amd-sev-snp-cage-wallet/check.py
 
+Firmware: the host ran SNP firmware 0x17, below the 0x1D that AMD-SB-3037 (2026) requires for this chip. The
+checks replay the run with the firmware check off; one check runs it on and shows that the report is refused.
+
 The settlement log is SIMULATED (launcher/settle.py, as a facilitator would do): no real money moved. Everything
 else, including the AMD report, comes from the real run. The full verdict must be agent_spending_fully_accounted,
 and ten altered inputs must each lose it.
@@ -26,12 +29,12 @@ LOG = json.loads((HERE / "settlement_log.json").read_text())
 deadline = min(a["valid_before"] for a in ev["authorizations"])
 
 
-def verify(ev_dir=EV, challenge=None, measurement=MEAS, root=ARK_GENOA, log=LOG, agent=AGENT):
+def verify(ev_dir=EV, challenge=None, measurement=MEAS, root=ARK_GENOA, log=LOG, agent=AGENT, tcb="none"):
     t = Path(tempfile.mkdtemp())
     shutil.copytree(EV / "hw", t / "certs")
     (t / "log.json").write_text(json.dumps(log))
     p = subprocess.run([sys.executable, str(REPO / "launcher/verify_launch.py"), str(ev_dir), challenge or ev["challenge"],
-                        measurement, root, str(t / "certs"), str(t / "log.json"), agent], capture_output=True, text=True, env=ENV)
+                        measurement, root, str(t / "certs"), str(t / "log.json"), agent] + ([f"--tcb-policy={tcb}"] if tcb else []), capture_output=True, text=True, env=ENV)
     return json.loads(p.stdout)
 
 
@@ -84,5 +87,10 @@ expect("another agent program is refused", verify(agent="0" * 64)["verdict"] != 
 extra = {**LOG, "transfers": LOG["transfers"] + [{**LOG["transfers"][0], "memo": "sneaky", "nonce": "ff"}]}
 o = verify(log=extra)
 expect("a transfer from the wallet with an invalid signature is not counted", o["money"]["spent"] == 4.0, o)
+o = verify(tcb=None)
+fw = o["launch"].get("firmware", {})
+expect(f"with {fw.get('advisory')} enforced, the report is refused: SNP firmware "
+       f"{fw.get('reported_tcb', {}).get('snp', 0):#x} is below the {fw.get('min_snp', 0):#x} minimum for {fw.get('chip')}",
+       o["verdict"] != FULL and o["launch"]["reasons"] == ["tcb_below_amd_advisory"], o)
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)
