@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "runtime-witness"
-version = "0.4.1"
+version = "0.4.2"
 description = "Execution boundary, signed rwr-1 receipts, and offline evidence verification for autonomous agents."
 readme = "README.md"
 requires-python = ">=3.10"

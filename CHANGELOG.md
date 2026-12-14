@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2 (2026-12-14)
+
+- Check x402 `exact` receipts against settlement logs. `runtime_witness.onchain` matches each reported settlement by EIP-3009 nonce and checks the payee and amount. A missing receipt or a gap in the read returns `could_not_be_checked`. A match covers only the logs the node returned. [XFuel-Lab proposed this check](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7701519022).
+- Replay the Base Sepolia example offline with and without the receipt. The recorded read covers 636 pages with no reported failures. The payment had no hardware attestation.
+- Apply the SNP firmware thresholds in [AMD-SB-3059](https://www.amd.com/en/resources/product-security/bulletin/AMD-SB-3059.html). The minimum is `0x1E` for Genoa, Bergamo and Siena and `0x1F` for Milan.
+
 ## 0.4.1 (2026-12-14)
 
 - `hwattest.verify_report()` checks the platform firmware: the reported SNP firmware level is compared with the minimum that AMD-SB-3037 (2026) sets for the chip family read from the report (Milan, Genoa, Bergamo, Siena), and a lower level is refused with `tcb_below_amd_advisory`. Other chips are reported as not checked. `tcb_policy=None` replays older evidence and still reports the level. The result has a new `firmware` field.

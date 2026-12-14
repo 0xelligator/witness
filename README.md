@@ -109,7 +109,7 @@ On its own this is still the operator's measurement. The next section removes th
 
 The image is booted with measured direct boot, so the launch measurement covers the firmware, the kernel, the command line and the image. `launcher/build_image.py` rebuilds the image from Ubuntu packages pinned by SHA-256 (`launcher/pins.json`) and prints the expected measurement. Two builds give the same bytes. Anyone can compute the measurement without trusting us or the host.
 
-`hwattest.verify_report()` checks, offline: the report signature against a VCEK chained to an AMD root pinned by fingerprint, the measurement, debug disabled, the requesting VMPL, the binding, and the platform firmware. A genuine report can come from a host that lacks AMD's SEV fixes, so by default a reported SNP firmware level below the minimum in AMD-SB-3037 (2026) for that chip family is refused (`tcb_below_amd_advisory`). Chips outside that table are reported as not checked. The verifier needs no network and accepts the receipt key only if the report binds it. The report binds the launch and the stated evidence, not every instruction executed afterwards.
+`hwattest.verify_report()` checks, offline: the report signature against a VCEK chained to an AMD root pinned by fingerprint, the measurement, debug disabled, the requesting VMPL, the binding, and the platform firmware. A genuine report can come from a host that lacks AMD's SEV fixes, so by default a reported SNP firmware level below the minimum in AMD-SB-3059 for that chip family is refused (`tcb_below_amd_advisory`). Chips outside that table are reported as not checked. The verifier needs no network and accepts the receipt key only if the report binds it. The report binds the launch and the stated evidence, not every instruction executed afterwards.
 
 ## Evidence from real hardware
 
@@ -134,14 +134,17 @@ python evidence/2026-12-13-amd-sev-snp-cage-wallet/check.py
 
 The settlement log of that run is simulated: no real money moved. The pinned root is AMD's ARK-Genoa. The same certificate is published by google/go-sev-guest (`verify/trust/ask_ark_genoa.pem`). These two runs predate the reproducible build: their images cannot be rebuilt from this repository, only verified against the measurements recorded before the run.
 
-Firmware. All three reports above come from a host running SNP firmware 0x17. AMD-SB-3037 (2026) sets 0x1D as the minimum for this chip family, so that host lacked AMD's 2025 and 2026 SEV fixes. The reports are genuine and the checks replay them with the firmware check off, but on today's terms they show less than the claim needs. The next hardware run will be on a host at or above the minimum, checked before the run.
+All three reports record SNP firmware `0x17`. The default check rejects them because [AMD-SB-3059](https://www.amd.com/en/resources/product-security/bulletin/AMD-SB-3059.html) sets the threshold at `0x1E` for this chip family. The examples also replay the reports with that check disabled. The SNP firmware level alone cannot establish that the host has all BIOS fixes.
 
 `evidence/2026-12-14-x402-base-sepolia/` is a real payment on a test network: an agent bought a resource for 0.01 test USDC through the boundary (`x402:pay`), and the public x402 facilitator settled it on Base Sepolia ([transaction](https://sepolia.basescan.org/tx/0x84a6b01510009b047ade90ece67bc3a39fed1b1857847dc3dcd0c7aefb593798)). The receipt commits to the buyer's signed EIP-3009 authorization and to the settlement transaction.
 
 ```bash
 python evidence/2026-12-14-x402-base-sepolia/check.py
+python evidence/2026-12-14-x402-base-sepolia/check_onchain.py
 # 8/8 offline; then look the transaction up on the explorer
 ```
+
+The second check matches the payment to its receipt in the [recorded logs](docs/X402.md#checking-a-receipt-set-against-the-chain). It repeats the check without the receipt and expects `could_not_be_checked`.
 
 That run used an ordinary Windows machine, with no hardware attestation. The AMD runs and the x402 run are separate: no single run yet combines a hardware-bound wallet with a real settlement.
 
