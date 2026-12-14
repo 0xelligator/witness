@@ -101,3 +101,34 @@ def test_ledger_head_bound_in_schema_3(auth, tmp_path):
     assert "binding_mismatch" in check(auth, tmp_path / "b", raw, **{**ok, "ledger_head": "sha256:h5", "receipt_count": 5})["reasons"]
     assert "binding_mismatch" in check(auth, tmp_path / "c", raw, **{**ok, "receipt_count": 8})["reasons"]
     assert "binding_mismatch" in check(auth, tmp_path / "d", raw, wallet="w:abc")["reasons"]
+
+
+def _with_cpuid(raw: bytes, fam: int, mod: int) -> bytes:
+    b = bytearray(raw); b[0x188] = fam; b[0x189] = mod
+    return bytes(b)
+
+
+@pytest.mark.parametrize("fam,mod,snp,policy,status,refused", [
+    (0x19, 0xA0, 0x17, "amd-advisory", "below_advisory_minimum", True),
+    (0x19, 0xA0, 0x1D, "amd-advisory", "meets_advisory_minimum", False),
+    (0x19, 0x11, 0x1C, "amd-advisory", "below_advisory_minimum", True),
+    (0x19, 0x01, 0x1D, "amd-advisory", "below_advisory_minimum", True),
+    (0x19, 0xA0, 0x17, None, "below_advisory_minimum", False),
+    (0x1A, 0x02, 0x01, "amd-advisory", "not_checked_unknown_chip", False),
+])
+def test_firmware_level_against_amd_advisory(auth, tmp_path, fam, mod, snp, policy, status, refused):
+    import struct
+    from runtime_witness.hwattest import verify_report
+    tcb = struct.unpack("<Q", bytes([9, 0, 0, 0, 0, 0, snp, 0x15]))[0]
+    raw = _with_cpuid(auth.report(binding_bytes(**B), MEAS, tcb=tcb), fam, mod)
+    root = root_fingerprint(auth.root.public_bytes(serialization.Encoding.PEM))
+    v = verify_report(auth.write(tmp_path, raw), root, MEAS.hex(), **B, tcb_policy=policy)
+    assert v["firmware"]["status"] == status and v["firmware"]["reported_tcb"]["snp"] == snp
+    assert ("tcb_below_amd_advisory" in v["reasons"]) == refused
+
+
+def test_unknown_tcb_policy_is_refused(auth, tmp_path):
+    from runtime_witness.hwattest import verify_report
+    raw = auth.report(binding_bytes(**B), MEAS)
+    root = root_fingerprint(auth.root.public_bytes(serialization.Encoding.PEM))
+    assert "unknown_tcb_policy" in verify_report(auth.write(tmp_path, raw), root, MEAS.hex(), **B, tcb_policy="lax")["reasons"]
