@@ -1,0 +1,42 @@
+[
+  {
+    "step": "offer",
+    "requirement": {
+      "scheme": "exact",
+      "network": "eip155:84532",
+      "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "amount": "10000",
+      "payTo": "0x148a0A64380AB63708E3480B2388D91AF33Ae2Bf",
+      "maxTimeoutSeconds": 120,
+      "extra": {
+        "name": "USDC",
+        "version": "2"
+      }
+    }
+  },
+  {
+    "step": "verify",
+    "response": {
+      "isValid": true,
+      "invalidReason": null,
+      "invalidMessage": null,
+      "payer": "0x0Abddd8b82B6DE7cb52f70747C1f2a3B0E80c486",
+      "extensions": null,
+      "extra": null
+    }
+  },
+  {
+    "step": "settle",
+    "response": {
+      "success": true,
+      "errorReason": null,
+      "errorMessage": null,
+      "payer": "0x0Abddd8b82B6DE7cb52f70747C1f2a3B0E80c486",
+      "transaction": "0x84a6b01510009b047ade90ece67bc3a39fed1b1857847dc3dcd0c7aefb593798",
+      "network": "eip155:84532",
+      "amount": null,
+      "extensions": null,
+      "extra": null
+    }
+  }
+]

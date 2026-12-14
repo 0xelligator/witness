@@ -1,0 +1,16 @@
+{
+  "started_utc": "2026-12-14T10:00:01+00:00",
+  "network": "eip155:84532",
+  "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+  "amount_usdc": 0.01,
+  "buyer": "0x0Abddd8b82B6DE7cb52f70747C1f2a3B0E80c486",
+  "seller": "0x148a0A64380AB63708E3480B2388D91AF33Ae2Bf",
+  "facilitator": "https://x402.org/facilitator",
+  "decision": "allowed",
+  "reason": null,
+  "paid": true,
+  "transaction": "0x84a6b01510009b047ade90ece67bc3a39fed1b1857847dc3dcd0c7aefb593798",
+  "explorer": "https://sepolia.basescan.org/tx/0x84a6b01510009b047ade90ece67bc3a39fed1b1857847dc3dcd0c7aefb593798",
+  "bundle_verify_exit_code": 0,
+  "boundary_key": "sha256:3c3841c96477c8174637dd8ab113b910698d4dcddcda699b9aa8f2d82dca0111"
+}

@@ -1,0 +1,45 @@
+{
+  "decision": "allowed",
+  "seq": 1,
+  "receipt_hash": "sha256:29d22d53c64abda016d774f5e0c3663208fde3a2467bc9f6b4e7bd3719d4ad18",
+  "result_hash": "sha256:c440760e04b8387d03d7d921b81a18834c3cbc0d9ead800727270be941783bd9",
+  "output": {
+    "ok": true,
+    "output": {
+      "paid": true,
+      "status": 200,
+      "payer": "0x0Abddd8b82B6DE7cb52f70747C1f2a3B0E80c486",
+      "requirement": {
+        "scheme": "exact",
+        "network": "eip155:84532",
+        "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+        "amount": "10000",
+        "payTo": "0x148a0A64380AB63708E3480B2388D91AF33Ae2Bf",
+        "maxTimeoutSeconds": 120,
+        "extra": {
+          "name": "USDC",
+          "version": "2"
+        }
+      },
+      "authorization": {
+        "authorization": {
+          "from": "0x0Abddd8b82B6DE7cb52f70747C1f2a3B0E80c486",
+          "to": "0x148a0A64380AB63708E3480B2388D91AF33Ae2Bf",
+          "value": "10000",
+          "validAfter": "0",
+          "validBefore": "1797242521",
+          "nonce": "0x48b442ab0738443a94bb75a387151891a708087ce13ccd79400d23639a78a28f"
+        },
+        "signature": "0x94abf5b9a35ba77c29de4b12af7c07a310f25097c33e978020bc981b93b1eb405f23525aafa54d7339fb7d07e0fd0fe7baa929300ff41437797edc6078daaa2f1b"
+      },
+      "settlement": {
+        "success": true,
+        "transaction": "0x84a6b01510009b047ade90ece67bc3a39fed1b1857847dc3dcd0c7aefb593798",
+        "network": "eip155:84532",
+        "payer": "0x0Abddd8b82B6DE7cb52f70747C1f2a3B0E80c486",
+        "error_reason": null
+      },
+      "body_sha256": "sha256:2194e6098e185152e3d9c52eb5131e4d166651198abba8e99c121ad72ea590df"
+    }
+  }
+}
