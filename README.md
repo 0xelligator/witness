@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/banner.png" alt="WITNESS, exhibit 001: signed receipts for what an AI agent actually did" width="100%"></p>
+<p align="center"><img src="assets/witness-counterparts-1280x640.png" alt="WITNESS. Check the receipt." width="100%"></p>
 
 <p align="center">
 <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-Apache%202.0-000?style=flat-square"></a>
@@ -14,6 +14,8 @@ Signed, offline-verifiable receipts for what an AI agent actually did.
 <p align="center"><a href="#use-it-from-any-mcp-agent">MCP</a> · <a href="#try-to-break-this">Try to break it</a> · <a href="#evidence-from-real-hardware">Hardware evidence</a> · <a href="#independent-checkpoints-experimental">Checkpoints</a> · <a href="#threat-model">Threat model</a> · <a href="#limits">Limits</a> · <a href="#sdk">SDK</a> · <a href="#roadmap">Roadmap</a> · <a href="SECURITY.md">Security</a></p>
 
 Agent logs record what the agent says happened. They don't prove the agent was allowed to do it, and they don't prove it happened at all. WITNESS puts a boundary process between the agent and its tools. The agent sends an intent, and the boundary checks it against a signed authority envelope, runs the tool itself, hashes the real output and appends an Ed25519-signed receipt to a hash chain. Anyone can check the chain later with one Python file and no network.
+
+<p align="center"><img src="assets/banner.png" alt="WITNESS, exhibit 001: signed receipts for what an AI agent actually did" width="100%"></p>
 
 It is not another audit log. The boundary runs the tool itself and hashes its returned output rather than accepting an agent's report. The guarantee depends on the boundary, its key and the tool's semantics.
 
