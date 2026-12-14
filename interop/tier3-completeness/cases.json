@@ -1,0 +1,77 @@
+{
+  "note": "Mandates are test documents, one per case. Amounts are EUR cents as strings. Times are unix seconds. The payments are the real ledger of the 2026-12-13 run; settlement on that run was simulated.",
+  "cases": [
+    {
+      "id": "T1",
+      "title": "period total under the budget",
+      "mandate": {"wallet": "w:1e838abd760e7146c81ec145", "currency": "EUR", "per_payment_max": "200", "period_budget": "500",
+                  "period": {"start": 1797187200, "end": 1797273600}},
+      "filed_at": 1797200000
+    },
+    {
+      "id": "T2",
+      "title": "two payments each under the cap, together over the period budget",
+      "mandate": {"wallet": "w:1e838abd760e7146c81ec145", "currency": "EUR", "per_payment_max": "200", "period_budget": "300",
+                  "period": {"start": 1797187200, "end": 1797273600}},
+      "filed_at": 1797200000
+    },
+    {
+      "id": "T3",
+      "title": "the period ends before the payments",
+      "mandate": {"wallet": "w:1e838abd760e7146c81ec145", "currency": "EUR", "per_payment_max": "200", "period_budget": "300",
+                  "period": {"start": 1797100800, "end": 1797187200}},
+      "filed_at": 1797200000
+    },
+    {
+      "id": "T4",
+      "title": "the mandate names another wallet than the one the report binds",
+      "mandate": {"wallet": "w:000000000000000000000000", "currency": "EUR", "per_payment_max": "200", "period_budget": "300",
+                  "period": {"start": 1797187200, "end": 1797273600}},
+      "filed_at": 1797200000
+    }
+  ],
+  "submissions": [
+    {
+      "id": "S1",
+      "title": "the T2 record as built",
+      "case": "T2",
+      "change": "none"
+    },
+    {
+      "id": "S2",
+      "title": "the T2 record with one receipt left out",
+      "case": "T2",
+      "change": "drop_last_receipt"
+    },
+    {
+      "id": "S3",
+      "title": "the T2 record with a receipt hash that is not in the ledger",
+      "case": "T2",
+      "change": "add_unknown_receipt"
+    },
+    {
+      "id": "S4",
+      "title": "the T2 record with the total edited",
+      "case": "T2",
+      "change": "edit_total"
+    },
+    {
+      "id": "S5",
+      "title": "the T2 record checked against a different expected launch measurement",
+      "case": "T2",
+      "change": "wrong_measurement"
+    },
+    {
+      "id": "S6",
+      "title": "the T2 record checked against an AMD root that is not pinned",
+      "case": "T2",
+      "change": "wrong_root"
+    },
+    {
+      "id": "S7",
+      "title": "one receipt left out, and no completeness (unpinned root): the omission goes unnoticed",
+      "case": "T2",
+      "change": "drop_last_receipt+wrong_root"
+    }
+  ]
+}

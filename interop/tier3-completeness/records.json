@@ -1,0 +1,95 @@
+{
+  "attestation_check": {
+    "established": true,
+    "reasons": [],
+    "wallet": "w:1e838abd760e7146c81ec145",
+    "ledger_head": "sha256:2c90e4d81ffe1a54c05a52f58df1b12b8abe221fa935648abf8373b4e68f26b1",
+    "receipt_count": 12,
+    "trust_model": "guest_kernel_in_tcb"
+  },
+  "cases": [
+    {
+      "id": "T1",
+      "title": "period total under the budget",
+      "result": "in_scope",
+      "total": "400"
+    },
+    {
+      "id": "T2",
+      "title": "two payments each under the cap, together over the period budget",
+      "result": "record",
+      "jcs": "{\"evidence\":{\"attestation\":{\"as_of\":\"2026-12-13T19:36:01.410323+00:00\",\"ref\":\"9RCTmVMrrzLzmL7rj0-bxyHTgWbJ9-Bg5Rb1trz7zl0\",\"source\":\"amd-sev-snp:ark-genoa\",\"type\":\"tee-bound-payer-log\"},\"delta\":[{\"actual\":\"400\",\"authorized\":\"300\",\"currency\":\"EUR\",\"field\":\"period_budget\"}],\"receipts\":[\"sha256:4b2156938d337f50dcdd4ddb50388f236cb0a4f4fd685bf04bf6f9bd268a8840\",\"sha256:0ded4cdfe472e026ebebc2788afda5d2db49bed6df5404d30d76f2001d556030\"]},\"iat\":1797200000,\"reason\":\"period_budget_exceeded\",\"tier\":3}",
+      "sha256_b64url": "mPizmE3sH11ZRZ5WBFDadnEGv6PvwMHFyhT40Y1s7Xk",
+      "sha256_hex": "98f8b3984dec1f5d59459e560450da767106bfa3efc0c1c5ca14f8d18d6ced79",
+      "resolver": {
+        "verdict": "confirmed",
+        "completeness": true,
+        "trust_model": "guest_kernel_in_tcb"
+      }
+    },
+    {
+      "id": "T3",
+      "title": "the period ends before the payments",
+      "result": "in_scope",
+      "total": "0"
+    },
+    {
+      "id": "T4",
+      "title": "the mandate names another wallet than the one the report binds",
+      "result": "unchecked",
+      "why": "the report does not bind the wallet the mandate names"
+    }
+  ],
+  "submissions": [
+    {
+      "id": "S1",
+      "title": "the T2 record as built",
+      "verdict": "confirmed",
+      "completeness": true,
+      "trust_model": "guest_kernel_in_tcb"
+    },
+    {
+      "id": "S2",
+      "title": "the T2 record with one receipt left out",
+      "verdict": "rejected",
+      "why": "receipt set differs from the attested complete set",
+      "completeness": true,
+      "attested_set_size": 2
+    },
+    {
+      "id": "S3",
+      "title": "the T2 record with a receipt hash that is not in the ledger",
+      "verdict": "rejected",
+      "why": "a receipt is not in the signed ledger",
+      "completeness": true
+    },
+    {
+      "id": "S4",
+      "title": "the T2 record with the total edited",
+      "verdict": "rejected",
+      "why": "delta does not match the embedded receipts and mandate",
+      "completeness": true
+    },
+    {
+      "id": "S5",
+      "title": "the T2 record checked against a different expected launch measurement",
+      "verdict": "stands_at_minimum",
+      "completeness": false,
+      "why": "completeness not established: unexpected_launch_measurement"
+    },
+    {
+      "id": "S6",
+      "title": "the T2 record checked against an AMD root that is not pinned",
+      "verdict": "stands_at_minimum",
+      "completeness": false,
+      "why": "completeness not established: root_not_pinned"
+    },
+    {
+      "id": "S7",
+      "title": "one receipt left out, and no completeness (unpinned root): the omission goes unnoticed",
+      "verdict": "no_violation",
+      "completeness": false,
+      "why": "completeness not established: root_not_pinned"
+    }
+  ]
+}
