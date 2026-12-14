@@ -1,5 +1,6 @@
 """Third-party offline check of one launch-E run: launch, receipts, cage, and money, in one verdict.
-Usage: verify_launch.py <evidence_dir> <challenge> <expected_measurement_hex> <pinned_amd_root_sha256> <certs_dir|-> <chain.json> <agent_sha256>
+Usage: verify_launch.py <evidence_dir> <challenge> <expected_measurement_hex> <pinned_amd_root_sha256> <certs_dir|-> <chain.json> <agent_sha256> [--tcb-policy=none]
+By default a report from SNP firmware below AMD's published minimum is refused; --tcb-policy=none replays older evidence.
 The wallet address and the receipt key are accepted only if the hardware report binds them."""
 import base64, json, sys
 from pathlib import Path
@@ -11,6 +12,7 @@ from runtime_witness.hwattest import verify_report
 from reconcile import reconcile
 
 d, challenge, expected, root_fp, certs, chain_path, agent_sha = sys.argv[1:8]
+tcb_policy = None if "--tcb-policy=none" in sys.argv[8:] else "amd-advisory"
 d = Path(d)
 ev = json.loads((d / "evidence.json").read_text())
 out = {"challenge_matches": ev["challenge"] == challenge}
@@ -24,7 +26,8 @@ else:
     rec_lines = [l for l in (d / "chain.jsonl").read_text().splitlines() if l]
     head = json.loads(rec_lines[-1])["receipt_hash"] if rec_lines else None
     out["launch"] = verify_report(c, root_fp, expected, challenge, ev["boundary_key"], ev["ledger_id"],
-                                  ev["policy_sha256"], wallet=ev["wallet"], ledger_head=head, receipt_count=len(rec_lines))
+                                  ev["policy_sha256"], wallet=ev["wallet"], ledger_head=head, receipt_count=len(rec_lines),
+                                  tcb_policy=tcb_policy)
 attested = out["launch"]["hw_verdict"] == "launch_attested" and out["challenge_matches"]
 
 # 2. receipts
