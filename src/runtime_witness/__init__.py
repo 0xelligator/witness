@@ -1,6 +1,6 @@
 """WITNESS (runtime-witness): execution boundary and offline verification."""
 
-from .boundary import Witness, WitnessDeniedError
+from .boundary import ActionNotExecuted, Witness, WitnessDeniedError
 from .bundle import export_bundle, verify_bundle
 from .canonical import canonical_json, key_fingerprint, sha256_prefixed
 from .phases import judge_phases
@@ -8,6 +8,7 @@ from .confinement import judge_completeness
 from .envelope import AuthorityAmplificationError, AuthorityEnvelope
 
 __all__ = [
+    "ActionNotExecuted",
     "AuthorityAmplificationError",
     "AuthorityEnvelope",
     "Witness",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+from decimal import Decimal
 import json
 import math
 import os
@@ -93,6 +94,17 @@ class WitnessDeniedError(PermissionError):
         self.reason = reason
         self.receipt_hash = receipt_hash
         self.receipt = receipt
+
+
+def _dec(x: Any) -> Decimal:
+    """Amounts are added as decimals of their shortest repr, so 0.01 + 0.01 + 0.01 is exactly 0.03."""
+    return Decimal(str(x))
+
+
+class ActionNotExecuted(Exception):
+    """Raise from a tool handler to say the action did not happen (for example a payment rail that found the
+    seller's live offer differs from what was authorized, before signing anything). The boundary then records a
+    signed denial with this message, and nothing is counted against the budget."""
 
 
 class _Denied(Exception):
@@ -239,6 +251,7 @@ class Witness:
         self.tool_validators = {**BUILTIN_VALIDATORS, **(tool_validators or {})}
         self._requested_ledger_id = ledger_id
         self._thread_lock = threading.RLock()
+        self._tls = threading.local()  # what the last action produced, for execute_with_output()
         self._reset_state()
         with self._locked():
             self._sync()
@@ -262,7 +275,7 @@ class Witness:
         self._prev_hash = GENESIS_HASH
         self._ledger_id: str | None = None
         self._revoked: dict[str, str] = {}
-        self._spent: dict[str, float] = {}
+        self._spent: dict[str, Decimal] = {}
         self._allowed_receipts: set[str] = set()
         self._pending: dict[str, dict[str, Any]] = {}  # prepare receipt hash -> the prepare receipt
         self._last_line = b""
@@ -325,10 +338,10 @@ class Witness:
             elif r.get("decision") == "recovered":
                 if r.get("resolution") == "charged":
                     for ref in r["authority_chain"]:
-                        self._spent[ref] = self._spent.get(ref, 0) + r["amount_eur"]
+                        self._spent[ref] = self._spent.get(ref, Decimal(0)) + _dec(r["amount_eur"])
             elif r.get("decision") == "allowed":
                 for ref in r["authority_chain"]:
-                    self._spent[ref] = self._spent.get(ref, 0) + r["amount_eur"]
+                    self._spent[ref] = self._spent.get(ref, Decimal(0)) + _dec(r["amount_eur"])
                 self._allowed_receipts.add(r["receipt_hash"])
             self._seq = r["seq"]
             self._prev_hash = r["receipt_hash"]
@@ -338,11 +351,12 @@ class Witness:
     def spent(self, authority_ref: str | None = None) -> float:
         with self._locked():
             self._sync()
-            return self._spent.get(authority_ref or self.envelope.authority_ref, 0)
+            return float(self._spent.get(authority_ref or self.envelope.authority_ref, Decimal(0)))
 
-    def _reserved(self, authority_ref: str) -> float:
+    def _reserved(self, authority_ref: str) -> Decimal:
         """Amount held by prepared operations that never got an execute-phase receipt (in flight or crashed)."""
-        return sum(r["amount_eur"] for r in self._pending.values() if authority_ref in r["authority_chain"])
+        return sum((_dec(r["amount_eur"]) for r in self._pending.values() if authority_ref in r["authority_chain"]),
+                   Decimal(0))
 
     def _append(self, payload: dict[str, Any]) -> dict[str, Any]:
         ledger_id = self._ledger_id or self._requested_ledger_id or secrets.token_hex(16)
@@ -422,7 +436,7 @@ class Witness:
                 "result_summary": _clean(f"recovered: {resolution}")})
             if resolution == "charged":
                 for ref in prep["authority_chain"]:
-                    self._spent[ref] = self._spent.get(ref, 0) + prep["amount_eur"]
+                    self._spent[ref] = self._spent.get(ref, Decimal(0)) + _dec(prep["amount_eur"])
             return receipt
 
     # ----- revocation and export
@@ -439,6 +453,33 @@ class Witness:
             receipt = self._append({"kind": "revocation", "revoked_authority_ref": ref, "revoked_agent_id": agent})
             self._revoked.setdefault(ref, receipt["ts"])
             return receipt
+
+    def execute_with_output(self, tool: str, params: dict[str, Any], **kwargs: Any) -> tuple[dict[str, Any], Any]:
+        """Like execute(), and also return what the action produced: stdout and stderr for bash, status and
+        body for HTTP, the handler's result otherwise. The receipt commits to it through result_hash (for
+        HTTP, through the SHA-256 of the body). Denials raise WitnessDeniedError exactly as execute() does."""
+        self._tls.__dict__.pop("last_output", None)
+        receipt = self.execute(tool, params, **kwargs)
+        return receipt, self._tls.__dict__.pop("last_output", None)
+
+    def budget_status(self) -> dict[str, Any]:
+        """Spent, reserved and remaining budget of the envelope in use, replayed from the ledger."""
+        with self._locked():
+            self._sync()
+            env = self.envelope
+            spent = self._spent.get(env.authority_ref, Decimal(0))
+            reserved = self._reserved(env.authority_ref)
+            total = _dec(env.budget["max_total"])
+            return {
+                "currency": env.budget.get("currency", "EUR"),
+                "max_per_action": env.budget["max_per_action"],
+                "max_total": env.budget["max_total"],
+                "spent": float(spent),
+                "reserved": float(reserved),
+                "remaining": float(max(Decimal(0), total - spent - reserved)),
+                "receipts": self._seq,
+                "valid_until": env.valid_until,
+            }
 
     def export_bundle(self, output_dir: str | Path) -> Path:
         with self._locked():
@@ -563,6 +604,7 @@ class Witness:
     def _run_http(self, method: str, url: str) -> tuple[dict[str, Any], str]:
         status, body = self.http_handler(method, url)
         body = body if isinstance(body, bytes) else str(body).encode("utf-8")
+        self._tls.raw = {"status": status, "body": body}
         return {"status": status, "body_sha256": sha256_prefixed(body), "bytes": len(body)}, f"HTTP {status}, {len(body)} bytes"
 
     def _run_handler(self, tool: str, params: dict[str, Any]) -> tuple[dict[str, Any], str]:
@@ -635,9 +677,10 @@ class Witness:
             if not valid:
                 deny("envelope is outside its validity window", "ENVELOPE_NOT_VALID")
             for e in env.chain():
-                if amount > e.budget["max_per_action"]:
+                if _dec(amount) > _dec(e.budget["max_per_action"]):
                     deny(f"amount above max_per_action of {e.agent_id}", "BUDGET_EXCEEDED")
-                if self._spent.get(e.authority_ref, 0) + self._reserved(e.authority_ref) + amount > e.budget["max_total"]:
+                if (self._spent.get(e.authority_ref, Decimal(0)) + self._reserved(e.authority_ref) + _dec(amount)
+                        > _dec(e.budget["max_total"])):
                     deny(f"total budget of {e.agent_id} exceeded", "BUDGET_EXCEEDED")
 
             scope = next((s for s in env.scopes if s.get("tool") == tool), None)
@@ -677,14 +720,18 @@ class Witness:
                                      "result_summary": _clean(f"prepared: {tool}")})
                 base = {**base, "phase": "execute", "op_id": op_id, "prepares": prep["receipt_hash"]}
 
+            self._tls.__dict__.pop("raw", None)
             try:
                 result, summary = runner()
             except _Denied as d:  # raised before anything ran
                 deny(d.reason, d.error_code)
+            except ActionNotExecuted as exc:  # the handler stopped before doing anything
+                deny(_clean(str(exc)) or "handler did not execute the action", "NOT_EXECUTED")
             except Exception as exc:  # it may have partly run: record the failure as the outcome
                 result = {"error": type(exc).__name__, "detail": _clean(str(exc))}
                 summary = f"{tool}: raised {type(exc).__name__}"
             receipt = record("allowed", result, summary)
             for ref in env.authority_chain():
-                self._spent[ref] = self._spent.get(ref, 0) + amount
+                self._spent[ref] = self._spent.get(ref, Decimal(0)) + _dec(amount)
+            self._tls.last_output = self._tls.__dict__.pop("raw", result)
             return receipt
