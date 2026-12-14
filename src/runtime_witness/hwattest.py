@@ -9,8 +9,8 @@ What it does NOT show: that the cage stayed closed after launch, or what the ima
 measurement only says which image was launched; trusting that image is a separate decision.
 
 Firmware. A genuine report can come from a platform whose SEV firmware predates AMD's fixes. By default
-the reported TCB is compared with the minimum SNP firmware level that AMD-SB-3037 (2026) sets for that
-chip family, and a lower level is refused. Chips this table does not know are reported as not
+the reported TCB is compared with the minimum SNP firmware level that AMD's SEV bulletins (latest:
+AMD-SB-3059, 2026) set for that chip family, and a lower level is refused. Chips this table does not know are reported as not
 checked, not refused. Physical or boot-firmware attacks on the host (for example BadRAM, CVE-2024-21944) are outside
 what a report can rule out once they succeed."""
 
@@ -35,13 +35,15 @@ SIGNATURE_OFFSET = 0x2A0
 POLICY_DEBUG_BIT = 19
 SIGNER_NAMES = {0: "vcek", 1: "vlek"}
 
-# Minimum TCB[SNP] from AMD-SB-3037 (2026), by CPUID family and model range. Zen 3 and Zen 4 parts only:
-# their TCB layout is bootloader, tee, 4 reserved bytes, snp, microcode. Zen 5 (family 0x1A) differs.
-AMD_ADVISORY = "AMD-SB-3037"
+# Minimum TCB[SNP] by CPUID family and model range: the highest value required by AMD's SEV bulletins up to
+# AMD-SB-3059 (2026-11-10), which raised AMD-SB-3037's levels. Update this table when AMD publishes a new one.
+# Zen 3 and Zen 4 parts only: their TCB layout is bootloader, tee, 4 reserved bytes, snp, microcode.
+# Zen 5 (family 0x1A) differs.
+AMD_ADVISORY = "AMD-SB-3059"
 AMD_MIN_SNP = (
-    (0x19, range(0x00, 0x10), "Milan", 0x1E),
-    (0x19, range(0x10, 0x20), "Genoa", 0x1D),
-    (0x19, range(0xA0, 0xB0), "Bergamo/Siena", 0x1D),
+    (0x19, range(0x00, 0x10), "Milan", 0x1F),
+    (0x19, range(0x10, 0x20), "Genoa", 0x1E),
+    (0x19, range(0xA0, 0xB0), "Bergamo/Siena", 0x1E),
 )
 
 
