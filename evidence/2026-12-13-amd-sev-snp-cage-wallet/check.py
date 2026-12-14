@@ -3,7 +3,7 @@ born in the launch, on an AMD EPYC 8024P (bare metal, Linux 7.0 host, QEMU 10.2.
 
     python evidence/2026-12-13-amd-sev-snp-cage-wallet/check.py
 
-Firmware: the host ran SNP firmware 0x17, below the 0x1D that AMD-SB-3037 (2026) requires for this chip. The
+Firmware: the host ran SNP firmware 0x17, below the 0x1E that AMD-SB-3059 (2026) requires for this chip. The
 checks replay the run with the firmware check off; one check runs it on and shows that the report is refused.
 
 The settlement log is SIMULATED (launcher/settle.py, as a facilitator would do): no real money moved. Everything
