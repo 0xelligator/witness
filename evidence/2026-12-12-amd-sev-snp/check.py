@@ -12,7 +12,7 @@ What it checks, for image A and image B:
 Then four attempts that must fail: B judged against A's measurement, a stale challenge, a wrong AMD root,
 and B's receipts presented with A's report.
 
-Firmware: the host ran SNP firmware 0x17, below the 0x1D that AMD-SB-3037 (2026) requires for this chip.
+Firmware: the host ran SNP firmware 0x17, below the 0x1E that AMD-SB-3059 (2026) requires for this chip.
 The reports are genuine, but a platform without AMD's 2025 and 2026 SEV fixes is weaker than the claim
 needs. The checks above replay the evidence with the firmware check off; the last check runs it on and
 shows the refusal.
@@ -73,7 +73,7 @@ expect("unpinned AMD root is refused", hw["hw_verdict"] == "not_attested", hw["r
 hw, _, _ = judge(B, PRED["A"], report_from=A)
 expect("B's receipts presented with A's report are refused", "binding_mismatch" in hw["reasons"], hw["reasons"])
 hw, _, _ = judge(A, PRED["A"], tcb_policy="amd-advisory")
-expect("with AMD-SB-3037 enforced, this report is refused: the host ran SNP firmware below the minimum",
+expect("with AMD's minimum enforced, this report is refused: the host ran SNP firmware below the minimum",
        hw["reasons"] == ["tcb_below_amd_advisory"], hw["reasons"])
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)
