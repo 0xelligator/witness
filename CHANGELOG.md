@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1 (2026-12-14)
+
+- `hwattest.verify_report()` checks the platform firmware: the reported SNP firmware level is compared with the minimum that AMD-SB-3037 (2026) sets for the chip family read from the report (Milan, Genoa, Bergamo, Siena), and a lower level is refused with `tcb_below_amd_advisory`. Other chips are reported as not checked. `tcb_policy=None` replays older evidence and still reports the level. The result has a new `firmware` field.
+- `launcher/verify_launch.py` takes `--tcb-policy=none` for the same purpose.
+- The SEV-SNP evidence of 2026-12-12 and 2026-12-13 was produced on SNP firmware 0x17, below the 0x1D minimum for that chip. Its checks now say so and show that the reports are refused once the minimum is enforced. The reports are genuine; the platform was out of date.
+- README: threat model for attested runs (physical access, unfixed flaws and AMD key compromise are outside it), and a plain statement that no third party has reproduced the hardware evidence yet, with a first step that needs no hardware.
+
 ## 0.4.0 (2026-12-14)
 
 - MCP server (`runtime-witness-mcp`, extra `[mcp]`): any MCP client acts through a boundary. `init` creates the key, a policy, the signed envelope and the sandbox; `serve` exposes `run_command`, `fetch_url` and `pay` only when the envelope allows them, plus `budget` and `export_bundle`. No rules of its own; spending survives restarts. Works with mcp 1.x and 2.x. See `docs/MCP.md`.

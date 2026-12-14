@@ -109,7 +109,7 @@ On its own this is still the operator's measurement. The next section removes th
 
 The image is booted with measured direct boot, so the launch measurement covers the firmware, the kernel, the command line and the image. `launcher/build_image.py` rebuilds the image from Ubuntu packages pinned by SHA-256 (`launcher/pins.json`) and prints the expected measurement. Two builds give the same bytes. Anyone can compute the measurement without trusting us or the host.
 
-`hwattest.verify_report()` checks, offline: the report signature against a VCEK chained to an AMD root pinned by fingerprint, the measurement, debug disabled, the requesting VMPL, and the binding. The verifier needs no network and accepts the receipt key only if the report binds it. The report binds the launch and the stated evidence, not every instruction executed afterwards.
+`hwattest.verify_report()` checks, offline: the report signature against a VCEK chained to an AMD root pinned by fingerprint, the measurement, debug disabled, the requesting VMPL, the binding, and the platform firmware. A genuine report can come from a host that lacks AMD's SEV fixes, so by default a reported SNP firmware level below the minimum in AMD-SB-3037 (2026) for that chip family is refused (`tcb_below_amd_advisory`). Chips outside that table are reported as not checked. The verifier needs no network and accepts the receipt key only if the report binds it. The report binds the launch and the stated evidence, not every instruction executed afterwards.
 
 ## Evidence from real hardware
 
@@ -118,19 +118,23 @@ The image is booted with measured direct boot, so the launch measurement covers 
 ```bash
 pip install -e .
 python evidence/2026-12-12-amd-sev-snp/check.py
-# 6/6: both reports genuine and as predicted; image B judged as A refused,
-# stale challenge refused, unpinned AMD root refused, B's receipts with A's report refused
+# 7/7: both reports genuine and as predicted; image B judged as A refused,
+# stale challenge refused, unpinned AMD root refused, B's receipts with A's report refused,
+# and both reports refused once the AMD firmware minimum is enforced (see below)
 ```
 
 `evidence/2026-12-13-amd-sev-snp-cage-wallet/` holds a run of the current launcher image on the same chip model: the agent in its cage, the wallet born in the launch, payment deadlines, and the receipt chain head bound in the report. The image was rebuilt from pinned public packages and its measurement predicted before the run; they matched to the byte.
 
 ```bash
 python evidence/2026-12-13-amd-sev-snp-cage-wallet/check.py
-# 11/11: full verdict agent_spending_fully_accounted on the real report (4 of 5 spent; over-budget,
-# forbidden payee and oversize payments never signed; six escape attempts blocked), and ten altered inputs refused
+# 12/12: full verdict agent_spending_fully_accounted on the real report (4 of 5 spent; over-budget,
+# forbidden payee and oversize payments never signed; six escape attempts blocked), ten altered inputs refused,
+# and the report refused once the AMD firmware minimum is enforced
 ```
 
 The settlement log of that run is simulated: no real money moved. The pinned root is AMD's ARK-Genoa. The same certificate is published by google/go-sev-guest (`verify/trust/ask_ark_genoa.pem`). These two runs predate the reproducible build: their images cannot be rebuilt from this repository, only verified against the measurements recorded before the run.
+
+Firmware. All three reports above come from a host running SNP firmware 0x17. AMD-SB-3037 (2026) sets 0x1D as the minimum for this chip family, so that host lacked AMD's 2025 and 2026 SEV fixes. The reports are genuine and the checks replay them with the firmware check off, but on today's terms they show less than the claim needs. The next hardware run will be on a host at or above the minimum, checked before the run.
 
 `evidence/2026-12-14-x402-base-sepolia/` is a real payment on a test network: an agent bought a resource for 0.01 test USDC through the boundary (`x402:pay`), and the public x402 facilitator settled it on Base Sepolia ([transaction](https://sepolia.basescan.org/tx/0x84a6b01510009b047ade90ece67bc3a39fed1b1857847dc3dcd0c7aefb593798)). The receipt commits to the buyer's signed EIP-3009 authorization and to the settlement transaction.
 
@@ -192,6 +196,8 @@ The manifest is signed and commits to the exact bytes of `chain.jsonl`, the rece
 
 Hashing uses RFC 8785 canonical JSON, so another implementation in another language gets the same bytes.
 
+Under SEV-SNP, the hardware root of trust replaces trust in the host. The guarantee holds against the agent and against a host operator acting through software, on a platform whose firmware meets AMD's current minimum. It does not hold against someone with physical access to the server or control of its boot firmware (BadRAM, CVE-2024-21944, works through the memory modules' metadata; AMD's fix is a firmware update), against flaws AMD has not fixed yet, or against a compromise of AMD's signing keys. The security of an attested run is capped by SEV-SNP and by the guest kernel.
+
 ## Limits
 
 WITNESS proves what happened. It is not a sandbox. Allowing `python` in an envelope allows arbitrary code with the boundary's privileges. Commands run with the boundary's own privileges. Arguments may be plain words, options, or whole relative paths inside the sandbox; any path hidden inside a larger argument (`-o/x`, `of=/x`, `--out=../x`) is refused, and so is a sandbox containing symlinks that point outside. A command that interprets its arguments in other ways (a script, a query language) is outside that check, so prefer read-only commands, and run the boundary in a container if you allow writes.
@@ -206,9 +212,9 @@ A receipt proves the boundary saw a given output. It can't prove the outside wor
 
 A bundle can't prove it is the latest export of its ledger. If freshness matters, publish the head hash somewhere you control. Inside an attested launch, the report binds the head at the time of the report; an agent that runs for a long time needs a report per checkpoint.
 
-SEV-SNP limits. At VMPL0 the guest kernel holds the keys: an agent that exploits a kernel bug escapes the cage and the guarantee. The report attests the launch, not every instruction afterwards. Side channels on SEV-SNP are out of scope. Many rented EPYC servers have SEV disabled in firmware; check `launcher/check_snp.sh` before anything else.
+SEV-SNP limits. At VMPL0 the guest kernel holds the keys: an agent that exploits a kernel bug escapes the cage and the guarantee. The report attests the launch, not every instruction afterwards. Side channels and physical attacks on SEV-SNP are out of scope. SEV-SNP has a record of published vulnerabilities; the firmware check only covers the ones AMD has fixed and listed in the bulletin pinned in `hwattest.py`, which has to be updated when AMD publishes a new one. Many rented EPYC servers have SEV disabled in firmware; check `launcher/check_snp.sh` before anything else.
 
-The emulated wallet test uses a simulated AMD signature. The hardware run of 2026-12-13 uses a genuine report, but its settlement log is simulated. The x402 run of 2026-12-14 settled for real on a test network, without hardware attestation. One run of each, one chip model, and no third party has reproduced them yet.
+The emulated wallet test uses a simulated AMD signature. The hardware run of 2026-12-13 uses a genuine report, but its settlement log is simulated. The x402 run of 2026-12-14 settled for real on a test network, without hardware attestation. One run of each, one chip model, on firmware below AMD's current minimum, and no third party has reproduced them yet. Until someone else does, these are demonstrations produced by the maintainer, not independent evidence. The cheapest independent step needs no AMD hardware: check out commit `daf478d` (v0.2.0), rebuild the image with `launcher/build_image.py` from the pinned packages, and compare the initrd hash and the predicted measurement with `evidence/2026-12-13-amd-sev-snp-cage-wallet/PREDICTION.txt`. Reports from other hosts are welcome as issues.
 
 One ledger should serve one root authority. Budgets are only shared between boundaries writing to the same ledger.
 
@@ -267,7 +273,7 @@ Add `--expect-ledger <id>` to refuse a bundle exported from any other ledger.
 
 **v0.4.** An MCP server, so any MCP agent goes through a boundary without code changes. Payments to x402 sellers, with a real settlement on Base Sepolia. Tier 3 dispute test cases with hardware-attested completeness.
 
-**Next, not implemented.** One run that combines the hardware-bound wallet with a real settlement. The boundary above the guest kernel, at VMPL0 through an SVSM, so a kernel exploit cannot reach the keys. Reports at checkpoints for long runs. Observers run by independent parties. An SLH-DSA variant of the hybrid signatures. A verifier that runs in the browser. `SPEC.md` with test vectors.
+**Next, not implemented.** One run that combines the hardware-bound wallet with a real settlement, on a host at or above AMD's firmware minimum. A reproduction by a third party. The boundary above the guest kernel, at VMPL0 through an SVSM, so a kernel exploit cannot reach the keys. Reports at checkpoints for long runs. Observers run by independent parties. An SLH-DSA variant of the hybrid signatures. A verifier that runs in the browser. `SPEC.md` with test vectors.
 
 **v1.0.** Proof of bounded agency: a bundle that shows not only what the agent did but that it could not have done anything else. v0.2 is a first version of it, relative to a measured cage and with the guest kernel trusted.
 
