@@ -6,7 +6,13 @@ pinned the AMD root out of band and knows the expected launch measurement can th
 that the boundary key was created inside a VM whose launch image matches that measurement.
 
 What it does NOT show: that the cage stayed closed after launch, or what the image does. The
-measurement only says which image was launched; trusting that image is a separate decision."""
+measurement only says which image was launched; trusting that image is a separate decision.
+
+Firmware. A genuine report can come from a platform whose SEV firmware predates AMD's fixes. By default
+the reported TCB is compared with the minimum SNP firmware level that AMD-SB-3037 (2026) sets for that
+chip family, and a lower level is refused. Chips this table does not know are reported as not
+checked, not refused. Physical or boot-firmware attacks on the host (for example BadRAM, CVE-2024-21944) are outside
+what a report can rule out once they succeed."""
 
 from __future__ import annotations
 
@@ -28,6 +34,33 @@ REPORT_SIZE = 0x4A0
 SIGNATURE_OFFSET = 0x2A0
 POLICY_DEBUG_BIT = 19
 SIGNER_NAMES = {0: "vcek", 1: "vlek"}
+
+# Minimum TCB[SNP] from AMD-SB-3037 (2026), by CPUID family and model range. Zen 3 and Zen 4 parts only:
+# their TCB layout is bootloader, tee, 4 reserved bytes, snp, microcode. Zen 5 (family 0x1A) differs.
+AMD_ADVISORY = "AMD-SB-3037"
+AMD_MIN_SNP = (
+    (0x19, range(0x00, 0x10), "Milan", 0x1E),
+    (0x19, range(0x10, 0x20), "Genoa", 0x1D),
+    (0x19, range(0xA0, 0xB0), "Bergamo/Siena", 0x1D),
+)
+
+
+def decode_tcb(value: int) -> dict[str, int]:
+    b = value.to_bytes(8, "little")
+    return {"bootloader": b[0], "tee": b[1], "snp": b[6], "microcode": b[7]}
+
+
+def firmware_status(rep: dict[str, Any]) -> dict[str, Any]:
+    tcb = decode_tcb(rep["reported_tcb"])
+    out = {"reported_tcb": tcb, "advisory": AMD_ADVISORY}
+    if rep["version"] < 3:
+        return {**out, "status": "not_checked_report_has_no_cpuid"}
+    for fam, models, name, minimum in AMD_MIN_SNP:
+        if rep["cpuid_fam"] == fam and rep["cpuid_mod"] in models:
+            ok = tcb["snp"] >= minimum
+            return {**out, "chip": name, "min_snp": minimum,
+                    "status": "meets_advisory_minimum" if ok else "below_advisory_minimum"}
+    return {**out, "status": "not_checked_unknown_chip"}
 
 
 def binding_bytes(challenge: str, boundary_key_fingerprint: str, ledger_id: str, policy_sha256: str,
@@ -53,7 +86,7 @@ def parse_report(raw: bytes) -> dict[str, Any]:
     return {"version": u32(0x00), "guest_svn": u32(0x04), "policy": u64(0x08), "vmpl": u32(0x30),
             "signature_algo": u32(0x34), "current_tcb": u64(0x38), "signer": (u32(0x48) >> 2) & 7,
             "report_data": raw[0x50:0x90], "measurement": raw[0x90:0xC0], "reported_tcb": u64(0x180),
-            "chip_id": raw[0x1A0:0x1E0]}
+            "cpuid_fam": raw[0x188], "cpuid_mod": raw[0x189], "chip_id": raw[0x1A0:0x1E0]}
 
 
 def _check_cert_signature(cert: x509.Certificate, issuer: x509.Certificate) -> None:
@@ -71,8 +104,11 @@ def _check_cert_signature(cert: x509.Certificate, issuer: x509.Certificate) -> N
 def verify_report(evidence_dir: str | Path, pinned_root_sha256: str, expected_measurement_hex: str,
                   challenge: str, boundary_key_fingerprint: str, ledger_id: str, policy_sha256: str,
                   min_reported_tcb: int = 0, expected_vmpl: int = 0, wallet: str | None = None,
-                  ledger_head: str | None = None, receipt_count: int | None = None) -> dict[str, Any]:
-    """evidence_dir holds report.bin, root.pem, intermediate.pem, leaf.pem. Returns reasons, never raises."""
+                  ledger_head: str | None = None, receipt_count: int | None = None,
+                  tcb_policy: str | None = "amd-advisory") -> dict[str, Any]:
+    """evidence_dir holds report.bin, root.pem, intermediate.pem, leaf.pem. Returns reasons, never raises.
+    tcb_policy="amd-advisory" refuses firmware below AMD's published minimum; None skips that check and
+    only reports the firmware level (use it to replay evidence recorded before the advisory)."""
     d = Path(evidence_dir)
     reasons: list[str] = []
     try:
@@ -112,6 +148,11 @@ def verify_report(evidence_dir: str | Path, pinned_root_sha256: str, expected_me
         reasons.append("unknown_signing_key_type")
     if rep["reported_tcb"] < min_reported_tcb:
         reasons.append("tcb_below_minimum")
+    fw = firmware_status(rep)
+    if tcb_policy == "amd-advisory" and fw["status"] == "below_advisory_minimum":
+        reasons.append("tcb_below_amd_advisory")
+    elif tcb_policy not in (None, "amd-advisory"):
+        reasons.append("unknown_tcb_policy")
     if rep["measurement"].hex() != expected_measurement_hex.lower():
         reasons.append("unexpected_launch_measurement")
     if rep["vmpl"] != expected_vmpl:
@@ -121,10 +162,10 @@ def verify_report(evidence_dir: str | Path, pinned_root_sha256: str, expected_me
         reasons.append("binding_mismatch")  # stale challenge, other key, other ledger or other policy
     return {"hw_verdict": "launch_attested" if not reasons else "not_attested", "reasons": reasons,
             "signer": SIGNER_NAMES.get(rep["signer"], "unknown"), "measurement": rep["measurement"].hex(),
-            "vmpl": rep["vmpl"],
+            "vmpl": rep["vmpl"], "firmware": {**fw, "policy": tcb_policy},
             "trust_model": ("guest_kernel_in_tcb" if rep["vmpl"] == 0 else "requested_below_vmpl0"),
             "limits": "launch image only; at VMPL0 the guest kernel holds the key, so a kernel exploit by the agent "
-                      "is outside this guarantee"}
+                      "is outside this guarantee; physical access to the host is outside it too"}
 
 
 def root_fingerprint(root_pem: bytes) -> str:
