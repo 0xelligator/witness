@@ -58,7 +58,7 @@ def attest(measurement: str = MEASUREMENT, root: str = ARK_GENOA) -> dict:
     hw = verify_report(IN / "hw", root, measurement, EV["challenge"], EV["boundary_key"], EV["ledger_id"],
                        EV["policy_sha256"], wallet=EV["wallet"], ledger_head=LEDGER[-1]["receipt_hash"],
                        receipt_count=len(LEDGER), tcb_policy=None)
-    # tcb_policy=None: the run used SNP firmware 0x17, below the AMD-SB-3037 minimum of 0x1D. These cases test
+    # tcb_policy=None: the run used SNP firmware 0x17, below AMD's minimum (0x1E since AMD-SB-3059). These cases test
     # the completeness model, not the platform; a verifier for real disputes should keep the default.
     reasons += hw["reasons"]
     return {"established": not reasons, "reasons": reasons, "wallet": EV["wallet"],
