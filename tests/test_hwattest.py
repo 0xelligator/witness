@@ -110,9 +110,11 @@ def _with_cpuid(raw: bytes, fam: int, mod: int) -> bytes:
 
 @pytest.mark.parametrize("fam,mod,snp,policy,status,refused", [
     (0x19, 0xA0, 0x17, "amd-advisory", "below_advisory_minimum", True),
-    (0x19, 0xA0, 0x1D, "amd-advisory", "meets_advisory_minimum", False),
+    (0x19, 0xA0, 0x1D, "amd-advisory", "below_advisory_minimum", True),
+    (0x19, 0xA0, 0x1E, "amd-advisory", "meets_advisory_minimum", False),
     (0x19, 0x11, 0x1C, "amd-advisory", "below_advisory_minimum", True),
-    (0x19, 0x01, 0x1D, "amd-advisory", "below_advisory_minimum", True),
+    (0x19, 0x01, 0x1E, "amd-advisory", "below_advisory_minimum", True),
+    (0x19, 0x01, 0x1F, "amd-advisory", "meets_advisory_minimum", False),
     (0x19, 0xA0, 0x17, None, "below_advisory_minimum", False),
     (0x1A, 0x02, 0x01, "amd-advisory", "not_checked_unknown_chip", False),
 ])
