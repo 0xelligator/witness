@@ -13,6 +13,20 @@ Signed, offline-verifiable receipts for what an AI agent actually did.
 
 <p align="center"><a href="#use-it-from-any-mcp-agent">MCP</a> · <a href="#try-to-break-this">Try to break it</a> · <a href="#evidence-from-real-hardware">Hardware evidence</a> · <a href="#independent-checkpoints-experimental">Checkpoints</a> · <a href="#threat-model">Threat model</a> · <a href="#limits">Limits</a> · <a href="#sdk">SDK</a> · <a href="#roadmap">Roadmap</a> · <a href="SECURITY.md">Security</a></p>
 
+## Replay three x402 runs
+
+[Download the v0.5.0 replay](https://github.com/0xelligator/witness/releases/download/v0.5.0/WITNESS-v0.5.0-replay.zip). Extract it and open WITNESS-replay. With Python 3.13 and cryptography installed (setup in requirements.txt), verify all three runs offline in one command.
+
+```sh
+python -B check.py
+```
+
+Two AMD SEV-SNP launches each produced a signed receipt matching a 0.01 test USDC settlement on Base Sepolia. The third launch also verified, but receipt 3 had no match in blocks 72099604 to 72099958. The snapshot ends 94 seconds before expiry. All six swapped challenges failed.
+
+One host, one operator, local seller. The verifier checks launch and recorded RPC data. It trusts the guest kernel and cannot establish RPC completeness, delivery or independent reproduction. No outside reviewer issued a challenge. See pins.json for transaction hashes and the archive README for the full limits.
+
+ZIP SHA-256 `1e7ee1d0eccc54b64c0b628953a307977f977155103620ca7c29d97caf703d21`
+
 Agent logs record what the agent says happened. They don't prove the agent was allowed to do it, and they don't prove it happened at all. WITNESS puts a boundary process between the agent and its tools. The agent sends an intent, and the boundary checks it against a signed authority envelope, runs the tool itself, hashes the real output and appends an Ed25519-signed receipt to a hash chain. Anyone can check the chain later with one Python file and no network.
 
 <p align="center"><img src="assets/banner.png" alt="WITNESS, exhibit 001: signed receipts for what an AI agent actually did" width="100%"></p>
@@ -91,7 +105,7 @@ pip install -e ".[dev]"
 python reproduce.py
 ```
 
-One command runs every public check offline: the example bundles, the AMD SEV-SNP evidence, the x402 test-network payment, the full verdict on an emulated launch, and the test suite. Each line says what kind of evidence it rests on (real hardware, emulation with a simulated AMD signature, or unit tests).
+One command runs the in-repository checks offline: the example bundles, the AMD SEV-SNP evidence, the x402 test-network payment, the full verdict on an emulated launch, and the test suite. Each line says what kind of evidence it rests on (real hardware, emulation with a simulated AMD signature, or unit tests).
 
 ## Two-phase receipts
 
@@ -148,7 +162,7 @@ python evidence/2026-12-14-x402-base-sepolia/check_onchain.py
 
 The second check matches the payment to its receipt in the [recorded logs](docs/X402.md#checking-a-receipt-set-against-the-chain). It repeats the check without the receipt and expects `could_not_be_checked`.
 
-That run used an ordinary Windows machine, with no hardware attestation. The AMD runs and the x402 run are separate: no single run yet combines a hardware-bound wallet with a real settlement.
+That run used an ordinary Windows machine, with no hardware attestation. On 2026-12-15 the maintainer combined SEV-SNP launch attestation with two x402 payments on Base Sepolia and a third run with settlement withheld. See [results and limits](#replay-three-x402-runs).
 
 ## Agent wallets (experimental)
 
@@ -219,7 +233,7 @@ A bundle can't prove it is the latest export of its ledger. If freshness matters
 
 SEV-SNP limits. At VMPL0 the guest kernel holds the keys: an agent that exploits a kernel bug escapes the cage and the guarantee. The report attests the launch, not every instruction afterwards. Side channels and physical attacks on SEV-SNP are out of scope. SEV-SNP has a record of published vulnerabilities; the firmware check only covers the ones AMD has fixed and listed in the bulletin pinned in `hwattest.py`, which has to be updated when AMD publishes a new one. Many rented EPYC servers have SEV disabled in firmware; check `launcher/check_snp.sh` before anything else.
 
-The emulated wallet test uses a simulated AMD signature. The hardware run of 2026-12-13 uses a genuine report, but its settlement log is simulated. The x402 run of 2026-12-14 settled for real on a test network, without hardware attestation. One run of each, one chip model, on firmware below AMD's current minimum, and no third party has reproduced them yet. Until someone else does, these are demonstrations produced by the maintainer, not independent evidence. The cheapest independent step needs no AMD hardware: check out commit `daf478d` (v0.2.0), rebuild the image with `launcher/build_image.py` from the pinned packages, and compare the initrd hash and the predicted measurement with `evidence/2026-12-13-amd-sev-snp-cage-wallet/PREDICTION.txt`. Reports from other hosts are welcome as issues.
+The emulated wallet test uses a simulated AMD signature. The hardware run of 2026-12-13 uses a genuine report, but its settlement log is simulated. The x402 run of 2026-12-14 settled for real on a test network, without hardware attestation. The earlier hardware demonstration was below the SNP minimum used in the December 15 tests. Independent reproduction remains open. Until someone else does, these are demonstrations produced by the maintainer, not independent evidence. The cheapest independent step needs no AMD hardware: check out commit `daf478d` (v0.2.0), rebuild the image with `launcher/build_image.py` from the pinned packages, and compare the initrd hash and the predicted measurement with `evidence/2026-12-13-amd-sev-snp-cage-wallet/PREDICTION.txt`. Reports from other hosts are welcome as issues.
 
 One ledger should serve one root authority. Budgets are only shared between boundaries writing to the same ledger.
 
@@ -278,7 +292,7 @@ Add `--expect-ledger <id>` to refuse a bundle exported from any other ledger.
 
 **v0.4.** An MCP server, so any MCP agent goes through a boundary without code changes. Payments to x402 sellers, with a real settlement on Base Sepolia. Tier 3 dispute test cases with hardware-attested completeness.
 
-**Next, not implemented.** One run that combines the hardware-bound wallet with a real settlement, on a host at or above AMD's firmware minimum. A reproduction by a third party. The boundary above the guest kernel, at VMPL0 through an SVSM, so a kernel exploit cannot reach the keys. Reports at checkpoints for long runs. Observers run by independent parties. An SLH-DSA variant of the hybrid signatures. A verifier that runs in the browser. `SPEC.md` with test vectors.
+**Next, not implemented.** A reproduction by a third party. The boundary above the guest kernel, at VMPL0 through an SVSM, so a kernel exploit cannot reach the keys. Reports at checkpoints for long runs. Observers run by independent parties. An SLH-DSA variant of the hybrid signatures. A verifier that runs in the browser. `SPEC.md` with test vectors.
 
 **v1.0.** Proof of bounded agency: a bundle that shows not only what the agent did but that it could not have done anything else. v0.2 is a first version of it, relative to a measured cage and with the guest kernel trusted.
 
