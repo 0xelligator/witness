@@ -1,19 +1,37 @@
-<p align="center"><img src="assets/witness-counterparts-1280x640.png" alt="WITNESS. Check the receipt." width="100%"></p>
-
-<p align="center">
-<a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-Apache%202.0-000?style=flat-square"></a>
-<img alt="python" src="https://img.shields.io/badge/python-3.10%2B-000?style=flat-square">
-<a href="https://github.com/0xelligator/witness/actions/workflows/tests.yml"><img alt="tests" src="https://img.shields.io/github/actions/workflow/status/0xelligator/witness/tests.yml?style=flat-square&label=tests&color=000"></a>
-<img alt="dependencies" src="https://img.shields.io/badge/dependencies-1-000?style=flat-square">
-</p>
-
 # WITNESS
 
-Signed, offline-verifiable receipts for what an AI agent actually did.
+**Signed receipts for AI agent actions.** WITNESS checks each request against a signed policy, runs permitted tools and records the result. Anyone with the trusted key fingerprint can verify the receipts offline.
 
-<p align="center"><a href="#use-it-from-any-mcp-agent">MCP</a> · <a href="#try-to-break-this">Try to break it</a> · <a href="#evidence-from-real-hardware">Hardware evidence</a> · <a href="#independent-checkpoints-experimental">Checkpoints</a> · <a href="#threat-model">Threat model</a> · <a href="#limits">Limits</a> · <a href="#sdk">SDK</a> · <a href="#roadmap">Roadmap</a> · <a href="SECURITY.md">Security</a></p>
+[**Verify a receipt**](https://0xelligator.github.io/witness/) &nbsp; / &nbsp; [**MCP quickstart**](#mcp-quickstart) &nbsp; / &nbsp; [Contact](#contact--security)
 
-## Replay three x402 runs
+Experimental. Not audited. [Read the limits](#limits).
+
+## MCP quickstart
+
+With Python 3.10 or later and Git installed, run this in a fresh virtual environment.
+
+```sh
+python -m pip install "runtime-witness[mcp] @ git+https://github.com/0xelligator/witness"
+runtime-witness-mcp init
+```
+
+For clients that use `mcpServers`, add this entry. Use the full path to the executable if the client runs outside your environment.
+
+```json
+{"mcpServers":{"witness":{"command":"runtime-witness-mcp","args":["serve"]}}}
+```
+
+Ask the agent to call `budget` first. Review `~/.witness/policy.json` before allowing commands or payments. Keep the signing key out of the agent's reach. See [MCP setup and isolation](docs/MCP.md) and [x402 payments](docs/X402.md).
+
+## Check a receipt
+
+The [browser verifier](https://0xelligator.github.io/witness/) includes two copies of a seven-receipt bundle. One amount changed after signing. Try both, then replay an external challenge. Files stay in your browser. To work offline, save [index.html](docs/index.html) using GitHub's raw download button and open it locally.
+
+## x402 payment evidence
+
+A signed payment authorization can exist before money moves. To check settlement, WITNESS looks for matching token events in the recorded blocks.
+
+### Replay three x402 runs
 
 [Download the v0.5.0 replay](https://github.com/0xelligator/witness/releases/download/v0.5.0/WITNESS-v0.5.0-replay.zip). Extract it and open WITNESS-replay. With Python 3.13 and cryptography installed (setup in requirements.txt), verify all three runs offline in one command.
 
@@ -21,42 +39,27 @@ Signed, offline-verifiable receipts for what an AI agent actually did.
 python -B check.py
 ```
 
-Two AMD SEV-SNP launches each produced a signed receipt matching a 0.01 test USDC settlement on Base Sepolia. The third launch also verified, but receipt 3 had no match in blocks 72099604 to 72099958. The snapshot ends 94 seconds before expiry. All six swapped challenges failed.
+Two AMD SEV-SNP launches each produced a signed receipt matching a 0.01 test USDC settlement on Base Sepolia. The third launch also verified, but receipt 3 had no match in blocks 72099604 to 72099958. The snapshot ended 94 seconds before expiry. The verdict was `not_established`. At that cutoff the authorization was `unsettled_pending_expiry`. Later settlement was possible. All six swapped challenges failed.
 
-One host, one operator, local seller. The verifier checks launch and recorded RPC data. It trusts the guest kernel and cannot establish RPC completeness, delivery or independent reproduction. No outside reviewer issued a challenge. See pins.json for transaction hashes and the archive README for the full limits.
+One host, one operator, local seller. The verifier checks launch and recorded RPC data. It trusts the guest kernel and cannot establish RPC completeness, delivery or independent reproduction. The first three challenges came from the operator. See pins.json for transaction hashes and the archive README for the full limits.
 
 ZIP SHA-256 `1e7ee1d0eccc54b64c0b628953a307977f977155103620ca7c29d97caf703d21`
 
-## External challenge (v0.5.1)
+### External challenge (v0.5.1)
 
-A fourth run used a public 32-byte challenge supplied by an external developer. The resulting evidence was published and passed the offline verifier. Independent verification by the challenger remains pending.
+A fourth run used a public 32-byte challenge supplied by an external developer. The resulting evidence was published and passed the offline verifier. Providing a challenge and independently reproducing the run are separate steps.
 
-[Challenge](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7742902699) · [Replay ZIP and SHA-256](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7744565015)
+[Challenge](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7742902699) / [Published evidence](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7744565015) / [v0.5.1 ZIP and SHA-256](https://github.com/0xelligator/witness/releases/tag/v0.5.1)
 
-Agent logs record what the agent says happened. They don't prove the agent was allowed to do it, and they don't prove it happened at all. WITNESS puts a boundary process between the agent and its tools. The agent sends an intent, and the boundary checks it against a signed authority envelope, runs the tool itself, hashes the real output and appends an Ed25519-signed receipt to a hash chain. Anyone can check the chain later with one Python file and no network.
+<p align="center"><img src="assets/witness-counterparts-1280x640.png" alt="WITNESS. Check the receipt." width="100%"></p>
 
-<p align="center"><img src="assets/banner.png" alt="WITNESS, exhibit 001: signed receipts for what an AI agent actually did" width="100%"></p>
+## How it works
 
-It is not another audit log. The boundary runs the tool itself and hashes its returned output rather than accepting an agent's report. The guarantee depends on the boundary, its key and the tool's semantics.
+The agent sends a request to a separate process called the boundary. The boundary checks the signed policy and records its decision. If it runs a tool, it hashes the output it receives. Each signed receipt links to the previous one.
 
 <p align="center"><img src="assets/architecture.svg" alt="Agent sends an intent to the boundary, which checks it, runs the tool, signs the result into the ledger; bundles are verified offline" width="100%"></p>
 
-## Use it from any MCP agent
-
-```bash
-pip install "runtime-witness[mcp] @ git+https://github.com/0xelligator/witness"
-runtime-witness-mcp init            # key, policy.json, signed envelope, sandbox in ~/.witness
-```
-
-Then add the server to your MCP client (Cursor, VS Code, or any agent framework that speaks MCP):
-
-```json
-{ "mcpServers": { "witness": { "command": "runtime-witness-mcp", "args": ["serve"] } } }
-```
-
-The agent gets `run_command`, `fetch_url`, `pay` and `pay_x402` only if the envelope allows them, plus `budget` and `export_bundle`. The server adds no rules of its own: the signed envelope decides, every call leaves a receipt, and a restart does not reset the budget. Edit `~/.witness/policy.json`, run `runtime-witness-mcp init --reissue`, and verify what happened with `runtime-witness verify <bundle> --expect-key <fingerprint>`. Details and the isolation you still need are in [docs/MCP.md](docs/MCP.md); x402 payments in [docs/X402.md](docs/X402.md).
-
-## What a receipt proves
+### What a receipt proves
 
 Each `rwr-1` receipt says which envelope authorized the action, what was requested, whether the boundary allowed or denied it, and `result_hash = sha256(actual_output)`. The boundary computes that hash after running the tool. The agent never supplies it.
 
@@ -64,7 +67,7 @@ Denials are receipts too. An agent that tries `rm -rf /` leaves a signed record 
 
 If the boundary has no way to execute a tool, it refuses. It never signs an action it did not run, and it never runs an action it cannot sign: the whole intent is checked and canonicalized before anything executes.
 
-## Try to break this
+### Try to break this
 
 Clone the repo and run the verifier on the three bundles in `examples/`. No network needed.
 
@@ -104,7 +107,7 @@ Open an issue if you manage any of these.
 3. Delegate A to B to C so that C ends up with a host, command or budget that B doesn't hold.
 4. Get the boundary to sign `decision: "allowed"` for an action it didn't run, or with a `result_hash` that isn't the hash of the real output.
 
-## Reproduce everything
+### Reproduce everything
 
 ```bash
 pip install -e ".[dev]"
@@ -113,19 +116,19 @@ python reproduce.py
 
 One command runs the in-repository checks offline: the example bundles, the AMD SEV-SNP evidence, the x402 test-network payment, the full verdict on an emulated launch, and the test suite. Each line says what kind of evidence it rests on (real hardware, emulation with a simulated AMD signature, or unit tests).
 
-## Two-phase receipts
+### Two-phase receipts
 
 With `two_phase=True` the boundary signs a `prepare` receipt before the tool runs and an `execute` receipt after, linked by an `op_id` the boundary chooses. A crash in between leaves a signed preparation with no result instead of a silent gap. The preparation is not proof that the effect occurred: a crash can leave an unresolved operation even when an external effect happened. While an operation is open its amount stays reserved, so a restart cannot spend it twice.
 
 `orphans()` lists open operations. `recover(op_id, "released" | "charged", note)` closes one with a receipt marked `asserted_by: operator`: the verifier reports it as the operator's word, not as proof. `judge_phases()` re-derives every pairing from signed fields only and flags an execute without a prepare, a duplicate execute, a recovery after an execute, and an orphan in the middle of the chain, not only at its end.
 
-## Measured confinement
+### Measured confinement
 
 A receipt proves what went through the boundary. It does not prove that nothing went around it. `record_confinement()` measures the agent's cage from outside, through `/proc`: its namespaces (user, net, mount, pid, ipc, uts), network interfaces, mounts and their devices, open descriptors, process group and session, and the hash of the agent program. Only raw facts are signed. `judge_completeness()` recomputes the verdict, `complete_relative_to_measured_cage`, and names what failed otherwise (a shared network namespace, a host device mounted writable, a shared session through which signals reach the boundary).
 
 On its own this is still the operator's measurement. The next section removes that.
 
-## Hardware attestation (AMD SEV-SNP)
+### Hardware attestation (AMD SEV-SNP)
 
 `launcher/` builds a small boot image whose initial process is the boundary; it launches the confined agent itself. It has no shell, no login and no network device. At start it creates the receipt key in memory, builds the agent's cage itself, measures it before and after the agent's actions, then asks the AMD Secure Processor for a report whose `REPORT_DATA` binds a challenge chosen by the verifier, the receipt key, the ledger id, the policy hash, and the head and length of the receipt chain.
 
@@ -133,7 +136,7 @@ The image is booted with measured direct boot, so the launch measurement covers 
 
 `hwattest.verify_report()` checks, offline: the report signature against a VCEK chained to an AMD root pinned by fingerprint, the measurement, debug disabled, the requesting VMPL, the binding, and the platform firmware. A genuine report can come from a host that lacks AMD's SEV fixes, so by default a reported SNP firmware level below the minimum in AMD-SB-3059 for that chip family is refused (`tcb_below_amd_advisory`). Chips outside that table are reported as not checked. The verifier needs no network and accepts the receipt key only if the report binds it. The report binds the launch and the stated evidence, not every instruction executed afterwards.
 
-## Evidence from real hardware
+### Evidence from real hardware
 
 `evidence/2026-12-12-amd-sev-snp/` holds two runs on an AMD EPYC 8024P (bare metal, Linux 7.0 host, QEMU 10.2.1). The measurements were predicted from files before the run. Both matched to the byte.
 
@@ -170,7 +173,7 @@ The second check matches the payment to its receipt in the [recorded logs](docs/
 
 That run used an ordinary Windows machine, with no hardware attestation. On 2026-12-15 the maintainer combined SEV-SNP launch attestation with two x402 payments on Base Sepolia and a third run with settlement withheld. See [results and limits](#replay-three-x402-runs).
 
-## Agent wallets (experimental)
+### Agent wallets (experimental)
 
 The launcher can also create a wallet key inside the attested image. Only the boundary's payment executor can use it, and the report binds the wallet address. Each payment is signed between a `prepare` and an `execute` receipt, carries its receipt reference in the memo and a `valid_before` deadline, and leaves the image only as a signed authorization for a facilitator to settle.
 
@@ -185,7 +188,7 @@ The same verdict on real hardware is in the evidence above.
 
 The settlement log here is a local simulation. For that log and the declared wallet, the verifier reconciles the recorded transfers with the receipts; it does not establish the completeness of an arbitrary external payment rail. A plain reconciliation between a ledger and receipts gives the same money verdicts; what WITNESS adds is that the key, the cage and the receipts are bound to one attested launch.
 
-## Independent checkpoints (experimental)
+### Independent checkpoints (experimental)
 
 A bundle cannot prove it is the latest export of its ledger, and an operator who controls the only copy can cut its tail or keep two histories. `runtime_witness.checkpoints` adds observers. Each observer verifies the full bundle against the pinned boundary key and ledger id, keeps the last state it accepted in a durable SQLite transaction, refuses a shorter or diverging history, and only then signs a checkpoint bound to a challenge chosen by the verifier.
 
@@ -195,9 +198,9 @@ Compact checkpoints add the RFC 9162 Merkle root of the exact receipt lines. `ve
 
 Cosigned checkpoints and Merkle consistency proofs are not new; certificate transparency logs use both. What this adds is the binding to WITNESS ledgers. The format is in `docs/CHECKPOINTS.md`. Observers run by one administrator prove nothing about that administrator.
 
-## Post-quantum hybrid signatures (experimental)
+### Post-quantum hybrid signatures (experimental)
 
-Receipts are meant to serve as evidence for years. Ed25519 will not survive a large quantum computer, and AI-assisted cryptanalysis may shorten the timeline. With `pq_signing_key=MLDSA65PrivateKey.generate()` (cryptography 46 or later), the boundary signs every receipt and the manifest twice: Ed25519 and ML-DSA-65 (FIPS 204). The ML-DSA key fingerprint is written inside every signed body, so stripping the post-quantum signatures also breaks the Ed25519 ones, and an attacker who holds only the Ed25519 key cannot edit a hybrid bundle.
+Receipts are meant to serve as evidence for years. Ed25519 will not survive a large quantum computer, and the timeline remains uncertain. With `pq_signing_key=MLDSA65PrivateKey.generate()` (cryptography 46 or later), the boundary signs every receipt and the manifest twice: Ed25519 and ML-DSA-65 (FIPS 204). The ML-DSA key fingerprint is written inside every signed body, so stripping the post-quantum signatures also breaks the Ed25519 ones, and an attacker who holds only the Ed25519 key cannot edit a hybrid bundle.
 
 ```bash
 python verify.py bundle/ --expect-key sha256:<ed25519> --expect-pq-key sha256:<ml-dsa-65>
@@ -205,7 +208,9 @@ python verify.py bundle/ --expect-key sha256:<ed25519> --expect-pq-key sha256:<m
 
 Pin the ML-DSA key too: an attacker with the Ed25519 key alone could rewrite the bundle as a classic, Ed25519-only one, and only the `--expect-pq-key` pin refuses that downgrade. ML-DSA signatures add about 4.4 KB per receipt. ML-DSA rests on lattices; a hash-based SLH-DSA variant, with a wider safety margin and larger signatures, is planned. The AMD report signature (ECDSA P-384) is AMD's choice and out of our hands.
 
-## Threat model
+## Limits
+
+### Threat model
 
 The agent is untrusted and controls every field of its intent. Anyone can edit a bundle after export. The boundary host and its signing key are trusted.
 
@@ -223,9 +228,9 @@ Hashing uses RFC 8785 canonical JSON, so another implementation in another langu
 
 Under SEV-SNP, the hardware root of trust replaces trust in the host. The guarantee holds against the agent and against a host operator acting through software, on a platform whose firmware meets AMD's current minimum. It does not hold against someone with physical access to the server or control of its boot firmware (BadRAM, CVE-2024-21944, works through the memory modules' metadata; AMD's fix is a firmware update), against flaws AMD has not fixed yet, or against a compromise of AMD's signing keys. The security of an attested run is capped by SEV-SNP and by the guest kernel.
 
-## Limits
+### Operational limits
 
-WITNESS proves what happened. It is not a sandbox. Allowing `python` in an envelope allows arbitrary code with the boundary's privileges. Commands run with the boundary's own privileges. Arguments may be plain words, options, or whole relative paths inside the sandbox; any path hidden inside a larger argument (`-o/x`, `of=/x`, `--out=../x`) is refused, and so is a sandbox containing symlinks that point outside. A command that interprets its arguments in other ways (a script, a query language) is outside that check, so prefer read-only commands, and run the boundary in a container if you allow writes.
+WITNESS records what passes through the boundary. It is not a sandbox. Allowing `python` in an envelope allows arbitrary code with the boundary's privileges. Commands run with the boundary's own privileges. Arguments may be plain words, options, or whole relative paths inside the sandbox; any path hidden inside a larger argument (`-o/x`, `of=/x`, `--out=../x`) is refused, and so is a sandbox containing symlinks that point outside. A command that interprets its arguments in other ways (a script, a query language) is outside that check, so prefer read-only commands, and run the boundary in a container if you allow writes.
 
 If an allowed command can create symlinks (`ln`, `cp -s`, `tar`), an agent can plant one that points outside the sandbox. The boundary then refuses every bash call until an operator removes it: safe, but a denial of service. Options that read a list of paths from a file (`--files0-from`, `tar -T`) and `host:path` arguments are not inspected either.
 
@@ -245,7 +250,16 @@ One ledger should serve one root authority. Budgets are only shared between boun
 
 If the boundary key leaks, everything it signed afterwards is worthless. Rotate it and pin the new fingerprint.
 
-## SDK
+<p align="center">
+<a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-Apache%202.0-000?style=flat-square"></a>
+<img alt="python" src="https://img.shields.io/badge/python-3.10%2B-000?style=flat-square">
+<a href="https://github.com/0xelligator/witness/actions/workflows/tests.yml"><img alt="tests" src="https://img.shields.io/github/actions/workflow/status/0xelligator/witness/tests.yml?style=flat-square&label=tests&color=000"></a>
+<img alt="dependencies" src="https://img.shields.io/badge/dependencies-1-000?style=flat-square">
+</p>
+
+## Reference
+
+### SDK
 
 ```bash
 pip install -e ".[dev]"
@@ -275,7 +289,7 @@ witness.export_bundle("bundle/")
 
 `bash` runs real commands with `subprocess`, no shell, inside `sandbox_dir`. `http_request` makes real HTTPS calls to allowed hosts on port 443, never follows redirects, and refuses URLs with userinfo or backslashes. Any other tool needs a handler, and whatever the handler returns (or the exception it raises) is what gets hashed. `payment:transfer` has a built-in check for `allowed_destinations` and `max_amount`, and requires `params.amount == amount_eur`. Commands get no stdin and a `PATH` stripped of relative entries and of anything inside the sandbox.
 
-## Verifier exit codes
+### Verifier exit codes
 
 `runtime-witness verify <bundle_dir> --expect-key <fingerprint>` and `python verify.py` behave the same.
 
@@ -290,7 +304,7 @@ Add `--expect-ledger <id>` to refuse a bundle exported from any other ledger.
 
 `verify.py` at the root is a byte-for-byte copy of `src/runtime_witness/verifier.py` (a test enforces it), so you can read the whole verifier in one sitting before trusting it.
 
-## Roadmap
+### Roadmap
 
 **v0.2.** Two-phase receipts with reservations and orphan detection. Measured confinement. Offline SEV-SNP verification. A reproducible measured launcher with the cage inside the attested image. Evidence from real hardware. Agent wallets, experimental.
 
@@ -298,16 +312,22 @@ Add `--expect-ledger <id>` to refuse a bundle exported from any other ledger.
 
 **v0.4.** An MCP server, so any MCP agent goes through a boundary without code changes. Payments to x402 sellers, with a real settlement on Base Sepolia. Tier 3 dispute test cases with hardware-attested completeness.
 
-**Next, not implemented.** A reproduction by a third party. The boundary above the guest kernel, at VMPL0 through an SVSM, so a kernel exploit cannot reach the keys. Reports at checkpoints for long runs. Observers run by independent parties. An SLH-DSA variant of the hybrid signatures. A verifier that runs in the browser. `SPEC.md` with test vectors.
+**Next, not implemented.** A reproduction by a third party. The boundary above the guest kernel, at VMPL0 through an SVSM, so a kernel exploit cannot reach the keys. Reports at checkpoints for long runs. Observers run by independent parties. An SLH-DSA variant of the hybrid signatures. `SPEC.md` with test vectors.
 
 **v1.0.** Proof of bounded agency: a bundle that shows not only what the agent did but that it could not have done anything else. v0.2 is a first version of it, relative to a measured cage and with the guest kernel trusted.
 
-## Colophon
+### Colophon
 
 WITNESS is exhibit 001 of a series. The square on the banner is not a drawing: it is the 256 bits of `sha256("0xelligator/witness")` laid out on a 16 by 16 grid, one black cell per 1. Recompute it if you like.
 
 `assets/demo.svg` is generated from real runs of `verify.py` by `scripts/make_demo.py`.
 
-## License
+### License
 
 Apache 2.0
+
+## Contact & Security
+
+For integration questions or a fresh challenge, email [mr.elligator@proton.me](mailto:mr.elligator@proton.me). Use 32 random bytes encoded as 64 hexadecimal characters. Send only a public challenge. Never send keys or credentials.
+
+For security reports, follow [SECURITY.md](SECURITY.md).
