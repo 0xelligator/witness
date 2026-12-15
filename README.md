@@ -27,6 +27,12 @@ One host, one operator, local seller. The verifier checks launch and recorded RP
 
 ZIP SHA-256 `1e7ee1d0eccc54b64c0b628953a307977f977155103620ca7c29d97caf703d21`
 
+## External challenge (v0.5.1)
+
+A fourth run used a public 32-byte challenge supplied by an external developer. The resulting evidence was published and passed the offline verifier. Independent verification by the challenger remains pending.
+
+[Challenge](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7742902699) · [Replay ZIP and SHA-256](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7744565015)
+
 Agent logs record what the agent says happened. They don't prove the agent was allowed to do it, and they don't prove it happened at all. WITNESS puts a boundary process between the agent and its tools. The agent sends an intent, and the boundary checks it against a signed authority envelope, runs the tool itself, hashes the real output and appends an Ed25519-signed receipt to a hash chain. Anyone can check the chain later with one Python file and no network.
 
 <p align="center"><img src="assets/banner.png" alt="WITNESS, exhibit 001: signed receipts for what an AI agent actually did" width="100%"></p>
