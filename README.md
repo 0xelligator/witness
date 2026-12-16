@@ -47,7 +47,7 @@ ZIP SHA-256 `1e7ee1d0eccc54b64c0b628953a307977f977155103620ca7c29d97caf703d21`
 
 ### External challenge (v0.5.1)
 
-A fourth run used a public 32-byte challenge supplied by an external developer. The resulting evidence was published and passed the offline verifier. Providing a challenge and independently reproducing the run are separate steps.
+A fourth run used a public 32-byte challenge supplied by an external developer. [imokokok replayed the bundle and independently confirmed the settlement](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7760901930) through their own Base Sepolia RPC. The SEV-SNP run itself has yet to be reproduced independently.
 
 [Challenge](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7742902699) / [Published evidence](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7744565015) / [v0.5.1 ZIP and SHA-256](https://github.com/0xelligator/witness/releases/tag/v0.5.1)
 
