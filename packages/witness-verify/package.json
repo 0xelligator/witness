@@ -1,0 +1,37 @@
+{
+  "name": "@0xelligator/witness-verify",
+  "version": "0.1.0",
+  "description": "Offline verification of signed WITNESS receipt bundles",
+  "license": "Apache-2.0",
+  "author": "0xelligator",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/0xelligator/witness.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "witness-verify": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {},
+  "scripts": {
+    "build": "node build.mjs",
+    "test:parity": "node build.mjs && node test/parity.mjs",
+    "prepack": "node build.mjs",
+    "prepublishOnly": "npm run test:parity"
+  }
+}
