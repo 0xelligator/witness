@@ -1,6 +1,14 @@
 # WITNESS
 
-**Signed receipts for AI agent actions.** WITNESS checks each request against a signed policy, runs permitted tools and records the result. Anyone with the trusted key fingerprint can verify the receipts offline.
+WITNESS checks whether a signed x402 receipt matches a transfer in the blockchain records you provide. You can run the check offline.
+
+[Replay the Base Sepolia test](https://github.com/0xelligator/witness/releases/tag/v0.5.1)
+
+A contributor replayed the evidence and [confirmed the transfer](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7760901930) of 0.01 test USDC through their own RPC endpoint. Independent reproduction of the hardware setup is still pending.
+
+In an [earlier test](https://github.com/0xelligator/witness/releases/tag/v0.5.0), the recording stopped 94 seconds before the authorization expired. We found no matching transfer before that cutoff. The authorization could still have been used later.
+
+A match alone cannot tell you whether the buyer received the service. A missing match cannot tell you whether it's safe to pay again.
 
 [**Verify a receipt**](https://0xelligator.github.io/witness/) &nbsp; / &nbsp; [**MCP quickstart**](#mcp-quickstart) &nbsp; / &nbsp; [Contact](#contact--security)
 
