@@ -1,18 +1,18 @@
 # WITNESS
 
-WITNESS checks whether a signed x402 receipt matches a transfer in the blockchain records you provide. You can run the check offline.
+An agent authorised an x402 payment. Did the money move?
 
-[Replay the Base Sepolia test](https://github.com/0xelligator/witness/releases/tag/v0.5.1)
+WITNESS checks offline whether the signed receipt matches a transfer in the blockchain records you supply.
 
-A contributor replayed the evidence and [confirmed the transfer](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7760901930) of 0.01 test USDC through their own RPC endpoint. Independent reproduction of the hardware setup is still pending.
+**[Replay the Base Sepolia test](https://github.com/0xelligator/witness/releases/tag/v0.5.1)** · [Check a sample receipt](https://0xelligator.github.io/witness/) · [MCP quickstart](#mcp-quickstart) · [Contact](#contact--security)
 
-In an [earlier test](https://github.com/0xelligator/witness/releases/tag/v0.5.0), the recording stopped 94 seconds before the authorization expired. We found no matching transfer before that cutoff. The authorization could still have been used later.
+A contributor replayed the evidence and [confirmed the transfer of 0.01 test USDC](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7760901930) through their own RPC endpoint. Independent reproduction of the hardware setup remains open.
 
-A match alone cannot tell you whether the buyer received the service. A missing match cannot tell you whether it's safe to pay again.
+In an [earlier test](https://github.com/0xelligator/witness/releases/tag/v0.5.0), the recording stopped **94 seconds before the authorisation expired**. We found no matching transfer in that window. The payment could still have settled later.
 
-[**Verify a receipt**](https://0xelligator.github.io/witness/) &nbsp; / &nbsp; [**MCP quickstart**](#mcp-quickstart) &nbsp; / &nbsp; [Contact](#contact--security)
+A match cannot prove delivery. A missing match cannot tell you whether it is safe to pay again.
 
-Experimental. Not audited. [Read the limits](#limits).
+Experimental and unaudited. [Read the limits](#limits).
 
 ## MCP quickstart
 
@@ -332,7 +332,9 @@ WITNESS is exhibit 001 of a series. The square on the banner is not a drawing: i
 
 ### License
 
-Apache 2.0
+Copyright 2026 witness-protocol contributors
+
+[Apache License 2.0](LICENSE)
 
 ## Contact & Security
 
