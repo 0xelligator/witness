@@ -1,3 +1,5 @@
+![Elligator, Exhibit 001, WITNESS. Check a signed receipt.](assets/witness-banner.jpg)
+
 # WITNESS
 
 An agent authorised an x402 payment. Did the money move?
