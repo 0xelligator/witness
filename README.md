@@ -61,8 +61,6 @@ A fourth run used a public 32-byte challenge supplied by an external developer. 
 
 [Challenge](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7742902699) / [Published evidence](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7744565015) / [v0.5.1 ZIP and SHA-256](https://github.com/0xelligator/witness/releases/tag/v0.5.1)
 
-<p align="center"><img src="assets/witness-counterparts-1280x640.png" alt="WITNESS. Check the receipt." width="100%"></p>
-
 ## How it works
 
 The agent sends a request to a separate process called the boundary. The boundary checks the signed policy and records its decision. If it runs a tool, it hashes the output it receives. Each signed receipt links to the previous one.
