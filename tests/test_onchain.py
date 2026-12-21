@@ -30,7 +30,7 @@ def run(receipts, replies, read, start=START, end=END):
 
 def extra_settlement(read, nonce, to=SELLER, value=10000, tx="0x" + "ab" * 32):
     pad = lambda a: "0x" + "0" * 24 + a.lower().removeprefix("0x")
-    base = {"address": read["token"], "blockNumber": read["logs"][0]["blockNumber"], "blockHash": "0x" + "00" * 32,
+    base = {"address": read["token"], "blockNumber": read["logs"][0]["blockNumber"], "blockHash": read["logs"][0]["blockHash"],
             "blockTimestamp": read["logs"][0]["blockTimestamp"], "transactionHash": tx, "removed": False}
     read["logs"] += [
         {**base, "topics": [AUTHORIZATION_USED, pad(PAYER), nonce], "data": "0x", "logIndex": "0x1"},
@@ -131,3 +131,67 @@ def test_reader_records_a_page_that_is_not_a_list():
     payments, _ = receipt_payments([], {})
     out = check(payments, read, PAYER, USDC, CHAIN, 1_000_600, 1_001_000)
     assert out["result"] == REFUSED
+
+def test_duplicate_read_is_idempotent():
+    r, h, d = load()
+    d["logs"] *= 3
+    out = run([r], {r["receipt_hash"]: h}, d)
+    assert out["result"] == CLEAN and len(out["matched"]) == 1
+
+def test_conflicting_transfer_is_rejected_in_both_orders():
+    r, h, d = load()
+    a, t = d["logs"]
+    conflict = dict(t, data=hex(20000))
+    for logs in ([a, conflict, t], [a, t, conflict]):
+        out = run([r], {r["receipt_hash"]: h}, dict(d, logs=logs))
+        assert out["result"] == REFUSED and not out["matched"]
+
+def test_no_cross_block_match():
+    r, h, d = load()
+    a, t = d["logs"]
+    for field, value in (("blockHash", "0x"+"99"*32), ("blockNumber", hex(int(a["blockNumber"],16)+1)),
+                         ("blockTimestamp", hex(int(a["blockTimestamp"],16)+1))):
+        out = run([r], {r["receipt_hash"]: h}, dict(d, logs=[a,dict(t, **{field:value})]))
+        assert out["result"] == REFUSED and not out["matched"]
+
+def test_read_nonce_is_unique_across_transactions():
+    r, h, d = load()
+    extra_settlement(d, d["logs"][0]["topics"][2])
+    out = run([r], {r["receipt_hash"]: h}, d)
+    assert out["result"] == REFUSED and not out["matched"]
+
+def test_payment_context_must_match():
+    r, h, d = load()
+    payments, _ = receipt_payments([r], {r["receipt_hash"]: h})
+    for change in (dict(network="eip155:1"), dict(asset="0x"+"22"*20), dict(network=None)):
+        out = check([dict(payments[0], **change)], d, PAYER, USDC, CHAIN, START, END)
+        assert out["result"] == REFUSED and not out["matched"]
+
+def test_duplicate_receipt_never_counts():
+    r, h, d = load()
+    out = run([r,r], {r["receipt_hash"]:h}, d)
+    assert out["result"] == REFUSED and not out["matched"]
+
+def test_missing_log_identity_fails_closed():
+    r,h,d = load()
+    for field in ("blockHash","transactionHash","logIndex","topics"):
+        bad = copy.deepcopy(d)
+        del bad["logs"][0][field]
+        out = run([r], {r["receipt_hash"]:h}, bad)
+        assert out["result"] == REFUSED and not out["matched"]
+
+
+def test_invalid_read_cannot_imply_non_settlement():
+    r, h, d = load()
+    d["logs"] = []
+    d["to_block_hash"] = d["from_block_hash"]
+    out = run([r], {r["receipt_hash"]: h}, d)
+    assert out["result"] == REFUSED
+    assert not out["matched"] and not out["receipts_not_settled_in_read"]
+
+
+def test_authorisation_must_pay_intended_recipient():
+    r, h, d = load()
+    r["intent"]["params"]["to"] = "0x" + "77" * 20
+    out = run([r], {r["receipt_hash"]: h}, d)
+    assert out["result"] == REFUSED and not out["matched"]
