@@ -21,6 +21,7 @@ Idea raised by XFuel-Lab on x402-foundation/x402#3500.
 from __future__ import annotations
 
 import json
+import re
 import urllib.request
 from typing import Any, Callable, Iterable
 
@@ -131,28 +132,113 @@ def receipt_payments(receipts: Iterable[dict[str, Any]], replies: dict[str, dict
         if not auth.get("nonce"):
             problems.append(f"receipt {r['seq']}: reply carries no EIP-3009 authorization")
             continue
-        payments.append({"seq": r["seq"], "receipt_hash": r["receipt_hash"], "nonce": auth["nonce"].lower(),
-                         "from": _addr(auth["from"]), "to": _addr(auth["to"]), "value": int(auth["value"]),
-                         "network": r["intent"]["params"].get("network"), "asset": _addr(r["intent"]["params"].get("asset", "0x0"))})
+        try:
+            params = r["intent"]["params"]
+            value = auth["value"]
+            if type(value) is str and re.fullmatch(r"[0-9]{1,78}", value):
+                value = int(value)
+            if type(value) is not int or not 0 <= value < 2**256:
+                raise ValueError("invalid amount")
+            recipient = _hex_field(auth["to"], 40)
+            if _hex_field(params["to"], 40) != recipient:
+                raise ValueError("recipient mismatch")
+            payments.append({"seq": r["seq"], "receipt_hash": r["receipt_hash"],
+                             "nonce": _hex_field(auth["nonce"], 64),
+                             "from": _hex_field(auth["from"], 40), "to": recipient, "value": value,
+                             "network": params["network"], "asset": _hex_field(params["asset"], 40)})
+        except (ValueError, KeyError, TypeError):
+            problems.append(f"receipt {r['seq']}: invalid authorization or payment context")
     return payments, problems
 
 
+def _hex_field(value, size):
+    if not isinstance(value, str) or not re.fullmatch(r"0x[0-9a-fA-F]{%d}" % size, value):
+        raise ValueError("invalid hex field")
+    return value.lower()
+
+
+def _quantity(value):
+    if type(value) is int and value >= 0:
+        return value
+    if isinstance(value, str) and re.fullmatch(r"0x[0-9a-fA-F]{1,64}", value):
+        return int(value, 16)
+    raise ValueError("invalid quantity")
+
+
+def _unique_logs(read):
+    """Deduplicate identical RPC records. Never choose between conflicting observations."""
+    token = _hex_field(read["token"], 40)
+    payer = _topic_addr(_hex_field(read["payer"], 40))
+    records, blocks, heights, timestamps, transactions, positions = {}, {}, {}, {}, {}, {}
+    for edge in ("from", "to"):
+        height = read[edge + "_block"]
+        block = _hex_field(read[edge + "_block_hash"], 64)
+        timestamp = read[edge + "_block_timestamp"]
+        if (blocks.setdefault(height, block) != block or heights.setdefault(block, height) != height
+                or timestamps.setdefault(block, timestamp) != timestamp):
+            raise ValueError("inconsistent read endpoints")
+    if not isinstance(read["logs"], list):
+        raise ValueError("missing logs")
+    for log in read["logs"]:
+        if log.get("removed") is True:
+            continue
+        if log.get("removed") is not None and log["removed"] is not False:
+            raise ValueError("invalid removal flag")
+        height = _quantity(log["blockNumber"])
+        block = _hex_field(log["blockHash"], 64)
+        tx = _hex_field(log["transactionHash"], 64)
+        index = _quantity(log["logIndex"])
+        if not read["from_block"] <= height <= read["to_block"]:
+            raise ValueError("log outside read range")
+        if _hex_field(log["address"], 40) != token:
+            raise ValueError("unexpected token")
+        topics = log["topics"]
+        if not isinstance(topics, list) or len(topics) != 3:
+            raise ValueError("invalid topics")
+        kind, owner, target = [_hex_field(x, 64) for x in topics]
+        if owner != payer or kind not in (AUTHORIZATION_USED, TRANSFER):
+            raise ValueError("unexpected event")
+        if kind == TRANSFER:
+            if not target.startswith("0x" + "0"*24):
+                raise ValueError("invalid transfer recipient")
+            _quantity(log["data"])
+        elif log["data"] != "0x":
+            raise ValueError("invalid authorization data")
+        for table, key, value in ((blocks, height, block), (heights, block, height),
+                                  (transactions, tx, block), (positions, (block, index), tx)):
+            if table.setdefault(key, value) != value:
+                raise ValueError("inconsistent chain context")
+        if log.get("blockTimestamp") is not None:
+            timestamp = _quantity(log["blockTimestamp"])
+            if not read["from_block_timestamp"] <= timestamp <= read["to_block_timestamp"]:
+                raise ValueError("timestamp outside read")
+            if timestamps.setdefault(block, timestamp) != timestamp:
+                raise ValueError("inconsistent block timestamp")
+        key = (tx, index)
+        normalized = dict(log, topics=[kind, owner, target], transactionHash=tx, logIndex=index)
+        if records.setdefault(key, normalized) != normalized:
+            raise ValueError("conflicting log identity")
+    return [records[k] for k in sorted(records)]
+
+
 def settlements(read: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
-    """Pair each AuthorizationUsed with the Transfer the same call emitted (same transaction, next log)."""
+    """One authorization, one adjacent transfer in the same transaction and block."""
     problems: list[str] = []
-    token, payer = _addr(read["token"]), _addr(read["payer"])
-    live = [log for log in read["logs"] if not log.get("removed")]
-    for log in live:
-        if _addr(log["address"]) != token:
-            problems.append(f"log from another contract in the read: {log['address']}")
-        if not read["from_block"] <= _int(log["blockNumber"]) <= read["to_block"]:
-            problems.append(f"log outside the read range at block {_int(log['blockNumber'])}")
+    payer = _addr(read["payer"])
+    try:
+        live = _unique_logs(read)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return [], ["invalid or conflicting chain logs"]
+    nonces = set()
     transfers = {(log["transactionHash"].lower(), _int(log["logIndex"])): log for log in live if log["topics"][0] == TRANSFER}
     found = []
     for log in live:
         if log["topics"][0] != AUTHORIZATION_USED or _addr(log["topics"][1]) != payer:
             continue
         nonce = log["topics"][2].lower()
+        if nonce in nonces:
+            return [], ["repeated authorization in chain read"]
+        nonces.add(nonce)
         tx = log["transactionHash"].lower()
         moved = transfers.get((tx, _int(log["logIndex"]) + 1))
         if moved is None or _addr(moved["topics"][1]) != payer:
@@ -160,11 +246,11 @@ def settlements(read: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
             continue
         found.append({"nonce": nonce, "tx": tx, "block": _int(log["blockNumber"]),
                       "time": _int(log["blockTimestamp"]) if log.get("blockTimestamp") else None,
-                      "to": _addr(moved["topics"][2]), "value": int(moved["data"], 16)})
+                      "to": _addr(moved["topics"][2]), "value": _quantity(moved["data"])})
     return found, problems
 
 
-def check(payments: list[dict[str, Any]], read: dict[str, Any], payer: str, token: str, chain_id: int,
+def _check(payments: list[dict[str, Any]], read: dict[str, Any], payer: str, token: str, chain_id: int,
           period_start: int, period_end: int, receipt_problems: Iterable[str] = ()) -> dict[str, Any]:
     """Refuse the receipt set if the chain shows a settled authorization it lacks. Times are Unix seconds.
 
@@ -187,6 +273,11 @@ def check(payments: list[dict[str, Any]], read: dict[str, Any], payer: str, toke
 
     by_nonce: dict[str, dict[str, Any]] = {}
     for p in payments:
+        if (_hex_field(p["nonce"], 64) != p["nonce"] or type(p["value"]) is not int
+                or not 0 <= p["value"] < 2**256):
+            reasons.append("invalid payment fields")
+        if p.get("network") != f"eip155:{chain_id}" or p.get("asset") != token.lower():
+            reasons.append("payment network or token mismatch")
         if p["from"] != _addr(payer):
             reasons.append(f"receipt {p['seq']}: authorization from another payer")
         if p["nonce"] in by_nonce:
@@ -208,11 +299,30 @@ def check(payments: list[dict[str, Any]], read: dict[str, Any], payer: str, toke
         "source": "onchain-eip3009",
         "result": REFUSED if reasons else CLEAN,
         "reasons": reasons,
-        "matched": matched,
+        "matched": [] if reasons else matched,
         "unmatched_settlements": unmatched,
-        "receipts_not_settled_in_read": [p["seq"] for p in payments if p["nonce"] not in seen],
+        "receipts_not_settled_in_read": [] if reasons else [p["seq"] for p in payments if p["nonce"] not in seen],
         "read": {"from_block": read["from_block"], "to_block": read["to_block"], "to_block_hash": read["to_block_hash"]},
     }
+
+
+def check(payments: list[dict[str, Any]], read: dict[str, Any], payer: str, token: str, chain_id: int,
+          period_start: int, period_end: int, receipt_problems: Iterable[str] = ()) -> dict[str, Any]:
+    """Only expose matches from a consistent, correctly scoped read."""
+    try:
+        _hex_field(payer, 40)
+        _hex_field(token, 40)
+        if (type(chain_id) is not int or chain_id <= 0 or type(read["chain_id"]) is not int
+                or type(period_start) is not int or type(period_end) is not int or period_start > period_end
+                or any(type(read[k]) is not int or read[k] < 0 for k in
+                       ("from_block", "to_block", "from_block_timestamp", "to_block_timestamp", "pages", "page_size"))
+                or not read["page_size"] or read["from_block"] > read["to_block"]
+                or not isinstance(read["failed_pages"], list)):
+            raise ValueError("invalid read interval")
+        return _check(payments, read, payer, token, chain_id, period_start, period_end, receipt_problems)
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError):
+        return {"source": "onchain-eip3009", "result": REFUSED, "reasons": ["invalid reconciliation input"],
+                "matched": [], "unmatched_settlements": [], "receipts_not_settled_in_read": [], "read": {}}
 
 
 def combine(attested: str, onchain: dict[str, Any]) -> str:
