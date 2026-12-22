@@ -1,0 +1,40 @@
+[
+  {
+    "version": "rwe-1",
+    "agent_id": "buyer",
+    "created_by": "sha256:113b05934135ec776e1940f271860105995f3abd8482b82c77a59d047a5b0b40",
+    "purpose": "buy reports",
+    "parent_authority_ref": null,
+    "delegation_depth": 0,
+    "valid_from": "2026-12-22T17:39:28.841736+00:00",
+    "valid_until": "2026-12-29T17:40:28.841736+00:00",
+    "scopes": [
+      {
+        "tool": "x402:pay",
+        "constraints": {
+          "allowed_destinations": [
+            "0x2c490884A5c69675055c42d0766BEa6381319828"
+          ],
+          "max_amount": 0.01,
+          "networks": [
+            "eip155:5042002"
+          ],
+          "assets": [
+            "0x3600000000000000000000000000000000000000"
+          ],
+          "allowed_hosts": [
+            "127.0.0.1"
+          ]
+        }
+      }
+    ],
+    "budget": {
+      "currency": "USDC",
+      "max_per_action": 0.01,
+      "max_total": 0.02
+    },
+    "revocation_endpoint": null,
+    "authority_ref": "sha256:e3f951c6c54a8fdf1f7d86b80cb4216d697db6287424f53fe7d61f1f51ad31b4",
+    "signature": "ed25519:vUV0xHU7UggYjfN7jnV0Jye0nIJMGd4dmJjy5OMIHtN3JCzEkWPhUg6Pz4npfxpG4OUQ07RIrdHnWf0JUKUYDA=="
+  }
+]

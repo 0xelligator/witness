@@ -1,0 +1,12 @@
+Test wallet: 0xb5764A583E663C73e688b27d89fDFBF2637197DC
+Test USDC:   19.98
+
+Budget 0.02 USDC. The agent tries to buy 3 reports at 0.01 USDC.
+  1. PAID     0x6b33020dc97c46844eebd2eb21995f318b72446474730289a03d46b59cbd39a4
+  2. PAID     0x6046df5ea1a346899099e8534dbed7fd4be0bb141ad479e5d2df1b8cf9754fa2
+  3. REFUSED  total budget of buyer exceeded
+
+Signed records:     valid
+Against the chain:  2 of 2 payments matched
+Result:             PASS
+Saved in arc-demo/result-1797961228
