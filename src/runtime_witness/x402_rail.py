@@ -29,6 +29,15 @@ from .boundary import ActionNotExecuted
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 TOOL = "x402:pay"
+CURRENCY = "USDC"
+# The budget is signed in USDC, so only these contracts may be paid with. From Circle's list:
+# https://developers.circle.com/facilitator-service/supported-networks
+USDC_CONTRACTS = {
+    "eip155:8453": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",      # Base
+    "eip155:84532": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",     # Base Sepolia
+    "eip155:5042": "0x3600000000000000000000000000000000000000",      # Arc
+    "eip155:5042002": "0x3600000000000000000000000000000000000000",   # Arc testnet
+}
 ALLOWED_CONSTRAINTS = {"allowed_destinations", "max_amount", "networks", "assets", "allowed_hosts"}
 
 
@@ -65,9 +74,14 @@ def validate(params: dict[str, Any], constraints: dict[str, Any], amount: float)
         raise ValueError(f"network {params.get('network')!r} not allowed")
     if "assets" in constraints and str(params.get("asset", "")).lower() not in {a.lower() for a in constraints["assets"]}:
         raise ValueError(f"asset {params.get('asset')!r} not allowed")
+    if USDC_CONTRACTS.get(params.get("network")) != str(params.get("asset", "")).lower():
+        raise ValueError(f"asset {params.get('asset')!r} is not a known USDC contract on {params.get('network')!r}")
     why = _url_problem(params.get("url"), constraints.get("allowed_hosts"))
     if why:
         raise ValueError(why)
+
+
+validate.budget_currency = lambda constraints: CURRENCY  # the boundary refuses any other signed currency
 
 
 def atomic(amount: float, decimals: int = 6) -> str:

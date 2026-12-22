@@ -84,8 +84,9 @@ class Seller:
 POLICY = {
     "agent_id": "buyer",
     "purpose": "buy reports",
-    "max_per_action_eur": 0.02,
-    "max_total_eur": 0.03,
+    "currency": "USDC",
+    "max_per_action": 0.02,
+    "max_total": 0.03,
     "scopes": [{"tool": "x402:pay", "constraints": {"allowed_destinations": [SHOP], "max_amount": 0.02,
                                                      "networks": [NET], "assets": [USDC],
                                                      "allowed_hosts": ["shop.example"]}}],

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- USDC on Arc and Arc testnet: `x402:pay` accepts both networks, and `onchain.check()` handles the system log Arc adds between the two token logs. See `docs/ARC.md`.
+- `examples/arc_testnet_payment.py` settles through Circle's Facilitator Service: a budget for two purchases, three attempts, then a check of the signed records against the chain.
+- `evidence/2026-12-22-arc-testnet/`: two settled payments of 0.01 test USDC and one refusal, checked offline. The seller is simulated.
+- The boundary refuses a payment whose currency differs from the signed budget. `x402:pay` now needs a policy with `"currency": "USDC"`, `max_per_action` and `max_total`. The older `max_*_eur` names still mean EUR.
+
 ## 0.4.2 (2026-12-14)
 
 - Check x402 `exact` receipts against settlement logs. `runtime_witness.onchain` matches each reported settlement by EIP-3009 nonce and checks the payee and amount. A missing receipt or a gap in the read returns `could_not_be_checked`. A match covers only the logs the node returned. [XFuel-Lab proposed this check](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7701519022).

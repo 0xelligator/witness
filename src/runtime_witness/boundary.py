@@ -703,6 +703,11 @@ class Witness:
                         raise _Denied(f"constraints on {tool!r} have no validator", "CONSTRAINTS_UNENFORCEABLE")
                     if validator is not None:
                         try:
+                            unit = getattr(validator, "budget_currency", None)
+                            signed_unit = env.budget.get("currency", "EUR")
+                            if unit is not None and unit(constraints) != signed_unit:
+                                raise ValueError(f"the signed budget is in {signed_unit}, "
+                                                 f"this payment is in {unit(constraints)}")
                             validator(params, constraints, amount)
                         except (ValueError, KeyError, TypeError) as exc:
                             raise _Denied(f"constraint check failed: {exc}", "CONSTRAINT_VIOLATION") from exc

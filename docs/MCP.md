@@ -31,8 +31,9 @@ Running `init` again changes nothing. After editing `policy.json`, run `init --r
   "agent_id": "buyer",
   "purpose": "fetch prices, pay the shop",
   "ttl_hours": 168,
-  "max_per_action_eur": 2,
-  "max_total_eur": 5,
+  "currency": "EUR",
+  "max_per_action": 2,
+  "max_total": 5,
   "scopes": [
     {"tool": "bash", "constraints": {"allowed_commands": ["ls", "cat", "grep"]}},
     {"tool": "http_request", "constraints": {"allowed_hosts": ["api.example.com"], "methods": ["GET"]}},

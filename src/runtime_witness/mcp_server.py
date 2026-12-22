@@ -34,8 +34,9 @@ DEFAULT_POLICY: dict[str, Any] = {
     "agent_id": "mcp-agent",
     "purpose": "work inside the sandbox through MCP",
     "ttl_hours": 168,
-    "max_per_action_eur": 0,
-    "max_total_eur": 0,
+    "currency": "EUR",
+    "max_per_action": 0,
+    "max_total": 0,
     "scopes": [
         {"tool": "bash", "constraints": {"allowed_commands": ["ls", "cat", "head", "tail", "wc", "grep"]}},
     ],
@@ -69,10 +70,31 @@ def _check_policy(policy: dict[str, Any]) -> None:
     for scope in policy["scopes"]:
         if not isinstance(scope, dict) or not isinstance(scope.get("tool"), str):
             raise ValueError("each scope needs a 'tool' name")
-    for key in ("max_per_action_eur", "max_total_eur"):
+    _budget(policy)
+
+
+def _budget(policy: dict[str, Any]) -> tuple[str, float, float]:
+    """Currency and limits to sign. `max_*_eur` is the older spelling and always means EUR."""
+    old = [k for k in ("max_per_action_eur", "max_total_eur") if k in policy]
+    if old and any(k in policy for k in ("currency", "max_per_action", "max_total")):
+        raise ValueError(f"policy mixes {old} with currency/max_per_action/max_total: keep only the latter")
+    suffix = "_eur" if old else ""
+    currency = "EUR" if old else policy.get("currency", "EUR")
+    if not isinstance(currency, str) or not currency:
+        raise ValueError("policy.currency must be a non-empty string")
+    limits = []
+    for key in (f"max_per_action{suffix}", f"max_total{suffix}"):
         value = policy.get(key, 0)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
             raise ValueError(f"policy.{key} must be a number >= 0")
+        limits.append(float(value))
+    tools = {s["tool"] for s in policy["scopes"]}
+    if "x402:pay" in tools and currency != "USDC":
+        raise ValueError(f"x402:pay spends USDC but the policy budget is in {currency}: "
+                         'set "currency": "USDC" with max_per_action and max_total')
+    if "payment:transfer" in tools and currency != "EUR":
+        raise ValueError(f"payment:transfer spends EUR but the policy budget is in {currency}: use a separate policy")
+    return currency, limits[0], limits[1]
 
 
 def init_home(home: str | Path, reissue: bool = False) -> dict[str, str]:
@@ -99,14 +121,16 @@ def init_home(home: str | Path, reissue: bool = False) -> dict[str, str]:
     _check_policy(policy)
 
     if reissue or not lay.envelope.exists():
+        currency, per_action, total = _budget(policy)
         env = AuthorityEnvelope.issue(
             private_key=key,
             agent_id=str(policy.get("agent_id", "mcp-agent")),
             created_by=key_fingerprint(key.public_key()),
             purpose=str(policy.get("purpose", "")),
             scopes=policy["scopes"],
-            max_per_action=float(policy.get("max_per_action_eur", 0)),
-            max_total=float(policy.get("max_total_eur", 0)),
+            max_per_action=per_action,
+            max_total=total,
+            currency=currency,
             ttl_hours=int(policy.get("ttl_hours", 168)),
         )
         env.save(lay.envelope)

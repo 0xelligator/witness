@@ -31,6 +31,13 @@ from .verifier import sha256_prefixed
 AUTHORIZATION_USED = "0x98de503528ee59b575ef0c0a2576a82497bfc029a5685b209e9ec333479b10a5"
 TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 
+# Arc logs every USDC movement a second time from a system address (EIP-7708). That log can sit between
+# AuthorizationUsed and the token's own Transfer, and read_chain() does not fetch it.
+SYSTEM_LOG_CHAINS = {5042, 5042002}
+
+# Some public nodes answer 403 to the default Python user agent.
+USER_AGENT = "runtime-witness (+https://github.com/0xelligator/witness)"
+
 CLEAN = "no_missing_settlement"
 REFUSED = "could_not_be_checked"
 
@@ -52,7 +59,7 @@ def _int(value: str | int) -> int:
 def _rpc_post(url: str, timeout: float = 30.0) -> Callable[[str, list[Any]], Any]:
     def post(method: str, params: list[Any]) -> Any:
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
-        req = urllib.request.Request(url, data=body, headers={"content-type": "application/json"})
+        req = urllib.request.Request(url, data=body, headers={"content-type": "application/json", "user-agent": USER_AGENT})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read())
     return post
@@ -222,7 +229,9 @@ def _unique_logs(read):
 
 
 def settlements(read: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
-    """One authorization, one adjacent transfer in the same transaction and block."""
+    """One authorization, one adjacent transfer in the same transaction and block.
+
+    On SYSTEM_LOG_CHAINS one unseen log may separate the two, never another authorization of this payer."""
     problems: list[str] = []
     payer = _addr(read["payer"])
     try:
@@ -231,6 +240,7 @@ def settlements(read: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
         return [], ["invalid or conflicting chain logs"]
     nonces = set()
     transfers = {(log["transactionHash"].lower(), _int(log["logIndex"])): log for log in live if log["topics"][0] == TRANSFER}
+    used = {(log["transactionHash"].lower(), _int(log["logIndex"])) for log in live if log["topics"][0] == AUTHORIZATION_USED}
     found = []
     for log in live:
         if log["topics"][0] != AUTHORIZATION_USED or _addr(log["topics"][1]) != payer:
@@ -240,7 +250,10 @@ def settlements(read: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
             return [], ["repeated authorization in chain read"]
         nonces.add(nonce)
         tx = log["transactionHash"].lower()
-        moved = transfers.get((tx, _int(log["logIndex"]) + 1))
+        at = _int(log["logIndex"])
+        moved = transfers.get((tx, at + 1))
+        if moved is None and read["chain_id"] in SYSTEM_LOG_CHAINS and (tx, at + 1) not in used:
+            moved = transfers.get((tx, at + 2))
         if moved is None or _addr(moved["topics"][1]) != payer:
             problems.append(f"authorization {nonce} has no matching Transfer in {tx}")
             continue

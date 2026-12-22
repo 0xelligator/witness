@@ -17,22 +17,22 @@ print(pin)
 def sign(body):
     return "ed25519:" + b64encode(secret.sign(canonical_json(body).encode())).decode()
 
-def authorize(parent, limit):
+def authorize(parent, limit, currency="EUR"):
     body = dict(version="rwe-1", agent_id="sample", created_by="test", purpose="example",
                 parent_authority_ref=parent, delegation_depth=int(parent is not None),
                 valid_from="2026-01-01T00:00:00Z", valid_until="2027-01-01T00:00:00Z",
                 scopes=[dict(tool="bash", constraints=dict(allowed_commands=["ls"]))],
-                budget=dict(max_per_action=limit,max_total=limit,currency="EUR"), revocation_endpoint=None)
+                budget=dict(max_per_action=limit,max_total=limit,currency=currency), revocation_endpoint=None)
     body["authority_ref"] = sha256_prefixed(canonical_json(body))
     return dict(body,signature=sign(body))
 
-for name in ["clean","revoked","checkpoint","invalid","narrow","wide","external"]:
+for name in ["clean","revoked","checkpoint","invalid","narrow","wide","mixed","external"]:
     path = Path(sys.argv[1]) / name
     path.mkdir()
     root = authorize(None,10)
-    child = authorize(root["authority_ref"],11 if name=="wide" else 5)
+    child = authorize(root["authority_ref"],11 if name=="wide" else 5, "USDC" if name=="mixed" else "EUR")
     ref = child["authority_ref"]
-    if name in ["narrow","wide"]:
+    if name in ["narrow","wide","mixed"]:
         (path/"envelope.json").write_text(json.dumps([root,child]))
     at = "2026-05-01T00:00:00.000001Z"
     cp = dict(authority_ref=ref,agent_id="sample",revoked_at=at)

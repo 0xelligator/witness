@@ -128,6 +128,7 @@ function scopes(env: RecordValue) {
   return result;
 }
 function narrow(parent: RecordValue, child: RecordValue) {
+  valid((child.budget.currency ?? "EUR") === (parent.budget.currency ?? "EUR"),"Delegated budget in another currency");
   for (const field of ["max_per_action","max_total"])
     valid(child.budget[field] <= parent.budget[field],"Delegated budget exceeds parent");
   const permitted = scopes(parent);

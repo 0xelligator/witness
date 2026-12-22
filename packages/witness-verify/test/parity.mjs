@@ -52,7 +52,7 @@ try {
   for (const [name,code] of [["clean",0],["revoked",1],["checkpoint",1],["invalid",1]]) {
     compare(join(scratch,name),generated,code);
   }
-  for (const [name,code] of [["narrow",0],["wide",1],["external",1]]) {
+  for (const [name,code] of [["narrow",0],["wide",1],["mixed",1],["external",1]]) {
     const actual=run(process.execPath,[cli,join(scratch,name),...generated]);
     assert.equal(actual.code,code,actual.output);
   }

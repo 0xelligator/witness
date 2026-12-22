@@ -64,14 +64,19 @@ class AuthorityEnvelope:
         scopes: list[dict[str, Any]],
         max_per_action: float,
         max_total: float,
-        currency: str = "EUR",
+        currency: str | None = None,
         ttl_hours: int = 168,
         parent: "AuthorityEnvelope | None" = None,
         revocation_endpoint: str | None = None,
     ) -> "AuthorityEnvelope":
         _check_amount("max_per_action", max_per_action)
         _check_amount("max_total", max_total)
+        if currency is None:
+            currency = parent.budget.get("currency", "EUR") if parent is not None else "EUR"
+        if not isinstance(currency, str) or not currency:
+            raise ValueError("currency must be a non-empty string")
         if parent is not None:
+            _check_same_currency(parent.budget, {"currency": currency})
             validate_delegation_narrowing(parent, scopes, max_per_action, max_total)
             valid_from, valid_until = parent.valid_from, parent.valid_until
         else:
@@ -164,6 +169,7 @@ class AuthorityEnvelope:
                 if (env.valid_from, env.valid_until) != (parent.valid_from, parent.valid_until):
                     raise EnvelopeError(f"validity window differs from parent at depth {depth}")
                 try:
+                    _check_same_currency(parent.budget, env.budget)
                     validate_delegation_narrowing(
                         parent, env.scopes, env.budget["max_per_action"], env.budget["max_total"]
                     )
@@ -172,6 +178,13 @@ class AuthorityEnvelope:
             env._ancestors = list(chain)
             chain.append(env)
         return chain[-1]
+
+
+def _check_same_currency(parent: dict[str, Any], child: dict[str, Any]) -> None:
+    """Limits are compared as numbers, so both must count the same thing."""
+    ours, theirs = child.get("currency", "EUR"), parent.get("currency", "EUR")
+    if ours != theirs:
+        raise AuthorityAmplificationError(f"budget in {ours!r}, parent in {theirs!r}")
 
 
 def _scopes_by_tool(scopes: list[dict[str, Any]], who: str) -> dict[str, dict[str, Any]]:
