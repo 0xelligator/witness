@@ -6,7 +6,7 @@ An agent authorised an x402 payment. Did the money move?
 
 WITNESS checks offline whether the signed receipt matches a transfer in the blockchain records you supply.
 
-**[Replay the Base Sepolia test](https://github.com/0xelligator/witness/releases/tag/v0.5.1)** · [Check a sample receipt](https://0xelligator.github.io/witness/) · [MCP quickstart](#mcp-quickstart) · [Contact](#contact--security)
+**[Replay the Base Sepolia test](https://github.com/0xelligator/witness/releases/tag/v0.5.1)** · [Check a sample receipt](https://0xelligator.github.io/witness/) · [USDC on Arc testnet](#usdc-on-arc-testnet) · [MCP quickstart](#mcp-quickstart) · [Contact](#contact--security)
 
 A contributor replayed the evidence and [confirmed the transfer of 0.01 test USDC](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7760901930) through their own RPC endpoint. Independent reproduction of the hardware setup remains open.
 
@@ -15,6 +15,29 @@ In an [earlier test](https://github.com/0xelligator/witness/releases/tag/v0.5.0)
 A match cannot prove delivery. A missing match cannot tell you whether it is safe to pay again.
 
 Experimental and unaudited. [Read the limits](#limits).
+
+## USDC on Arc testnet
+
+On 2026-12-22 an agent with a signed budget of 0.02 USDC tried three purchases of 0.01 USDC on Arc testnet.
+
+| Attempt | Decision | Settlement |
+|---|---|---|
+| 1 | allowed | [`0x6b33020d…39a4`](https://explorer.testnet.arc.io/tx/0x6b33020dc97c46844eebd2eb21995f318b72446474730289a03d46b59cbd39a4) |
+| 2 | allowed | [`0x6046df5e…4fa2`](https://explorer.testnet.arc.io/tx/0x6046df5ea1a346899099e8534dbed7fd4be0bb141ad479e5d2df1b8cf9754fa2) |
+| 3 | refused, total budget exceeded | none |
+
+Both payments settled through Circle's Facilitator Service. All three decisions are in signed receipts, and both
+settlements match a receipt by payment nonce. Check the recorded evidence offline, without a wallet:
+
+```sh
+git clone https://github.com/0xelligator/witness
+cd witness
+python -m pip install .
+python evidence/2026-12-22-arc-testnet/check.py
+```
+
+To make your own payments with test USDC, follow [the Arc guide](docs/ARC.md). The seller in this run is a local
+simulation, the maintainer ran it, and Arc mainnet is untested.
 
 ## MCP quickstart
 

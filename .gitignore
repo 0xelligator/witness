@@ -9,4 +9,5 @@ dist/
 build/
 *.pem
 !examples/**/public_key.pem
+!evidence/**/public_key.pem
 .security-audit/
