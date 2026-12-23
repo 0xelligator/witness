@@ -1,0 +1,16 @@
+{
+ "rpc": "https://sepolia.base.org",
+ "chain_id": 84532,
+ "token": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+ "payer": "0x5aa123440e720888297e1588dd2b006f8409d495",
+ "nonce": "0x2a2ddc0c4d4200703632968e45f210dd3a444cfdc0383d57e47f3d0bae82db02",
+ "finality": "finalized",
+ "block": {
+  "number": 75479778,
+  "hash": "0x3eb12a131233533df7d18074461f98616a440a120e67a0c360d64b1d3def1676",
+  "timestamp": 1798017824
+ },
+ "state": "0x0000000000000000000000000000000000000000000000000000000000000000",
+ "events": null,
+ "errors": []
+}

@@ -152,7 +152,8 @@ def receipt_payments(receipts: Iterable[dict[str, Any]], replies: dict[str, dict
             payments.append({"seq": r["seq"], "receipt_hash": r["receipt_hash"],
                              "nonce": _hex_field(auth["nonce"], 64),
                              "from": _hex_field(auth["from"], 40), "to": recipient, "value": value,
-                             "network": params["network"], "asset": _hex_field(params["asset"], 40)})
+                             "network": params["network"], "asset": _hex_field(params["asset"], 40),
+                             "valid_before": auth.get("validBefore")})
         except (ValueError, KeyError, TypeError):
             problems.append(f"receipt {r['seq']}: invalid authorization or payment context")
     return payments, problems

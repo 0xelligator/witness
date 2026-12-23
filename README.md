@@ -72,7 +72,7 @@ A signed payment authorization can exist before money moves. To check settlement
 python -B check.py
 ```
 
-Two AMD SEV-SNP launches each produced a signed receipt matching a 0.01 test USDC settlement on Base Sepolia. The third launch also verified, but receipt 3 had no match in blocks 72099604 to 72099958. The snapshot ended 94 seconds before expiry. The verdict was `not_established`. At that cutoff the authorization was `unsettled_pending_expiry`. Later settlement was possible. All six swapped challenges failed.
+Two AMD SEV-SNP launches each produced a signed receipt matching a 0.01 test USDC settlement on Base Sepolia. The third launch also verified, but receipt 3 had no match in blocks 72099604 to 72099958. The snapshot ended 94 seconds before expiry. The verdict was `not_established`. At that cutoff the authorization was `unsettled_pending_expiry`. Later settlement was possible. All six swapped challenges failed. Rechecked on 23 December 2026, that authorization had [expired without being used](evidence/2026-12-23-closure-public-networks/).
 
 One host, one operator, local seller. The verifier checks launch and recorded RPC data. It trusts the guest kernel and cannot establish RPC completeness, delivery or independent reproduction. The first three challenges came from the operator. See pins.json for transaction hashes and the archive README for the full limits.
 

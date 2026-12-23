@@ -24,6 +24,8 @@ GROUPS = [
      [[sys.executable, "evidence/2026-12-14-x402-base-sepolia/check.py"]], [0]),
     ("Same payment against a recorded chain read", "recorded chain logs with nonce matching",
      [[sys.executable, "evidence/2026-12-14-x402-base-sepolia/check_onchain.py"]], [0]),
+    ("Closing payments: used, expired, open", "recorded state reads on two public test networks",
+     [[sys.executable, "evidence/2026-12-23-closure-public-networks/check.py"]], [0]),
     ("Full verdict on an emulated launch", "real emulated run; AMD signature and settlement simulated",
      [[sys.executable, "launcher/test_launch.py"]], [0]),
     ("Checkpoints, Merkle proofs, SDK", "unit and property tests",

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `runtime_witness.closure` says when an EIP-3009 authorization with no settlement can be closed. It reads `authorizationState` at the node's finalized block and returns `open`, `expired_unused`, `cancelled`, `used` or `could_not_be_checked`. A failed or partial read never closes an entry. The conditions were raised by minikwave on [x402-foundation/wg-tax#10](https://github.com/x402-foundation/wg-tax/issues/10). Checked on a local chain against the source of `FiatTokenV2_2`, then on Base Sepolia and Arc testnet: `evidence/2026-12-23-closure-public-networks/`. The authorization left unsettled in run 3 of v0.5.0 is now `expired_unused`. A real cancellation has only been checked locally.
 - USDC on Arc and Arc testnet: `x402:pay` accepts both networks, and `onchain.check()` handles the system log Arc adds between the two token logs. See `docs/ARC.md`.
 - `examples/arc_testnet_payment.py` settles through Circle's Facilitator Service: a budget for two purchases, three attempts, then a check of the signed records against the chain.
 - `evidence/2026-12-22-arc-testnet/`: two settled payments of 0.01 test USDC and one refusal, checked offline. The seller is simulated.
