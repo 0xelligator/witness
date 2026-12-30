@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "runtime-witness"
-version = "0.5.2"
+version = "0.5.3"
 description = "Finds the payment an AI agent did not report. Signed receipts, checked offline against the blocks."
 readme = "README.md"
 requires-python = ">=3.10"
