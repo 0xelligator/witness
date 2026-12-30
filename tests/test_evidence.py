@@ -206,3 +206,9 @@ def test_a_wrong_question_is_refused_and_never_blames_the_agent():
     for receipts in ("abc", {}, {"a": 1}, (), None):
         with pytest.raises(ValueError):
             check({**FILE, "agent_receipts": receipts}, TRUST)
+
+
+@pytest.mark.parametrize("chain", [5042, 5042002])
+def test_arc_gets_no_answer_because_money_can_leave_there_without_a_log(chain):
+    with pytest.raises(ValueError, match="no list is complete"):
+        check(FILE, {**TRUST, "chain_id": chain})

@@ -172,11 +172,14 @@ def encode_receipt(receipt: dict[str, Any]) -> str:
 def every_transfer(owner: str, token: str, chain_id: int, last: dict[str, Any], before: str, headers: list[dict[str, Any]],
                    receipts: Mapping[str, list[str]]) -> dict[str, Any]:
     """Every transfer of `owner` after the block `before` (a hash) and up to `last`, with nothing left out. Raises if that is
-    not certain. No balance is needed: this rests on the token writing a Transfer log for each movement, which USDC does.
+    not certain. No balance is needed: this rests on the token writing a Transfer log for each movement, which USDC does. Not on
+    Arc: USDC pays the gas there and can be sent as the native coin, so chains in onchain.SYSTEM_LOG_CHAINS are refused.
 
     `last`: {number, hash}, the one thing to trust. `headers`: each block after `before` up to `last`, newest first.
     `receipts`: block hash to the raw receipts of the whole block, in order. A block may be left without receipts only when
     its own filter excludes the account."""
+    if chain_id in SYSTEM_LOG_CHAINS:
+        raise ValueError("on this chain the token can leave an account without a log of its own, so no list is complete")
     blocks = earlier_blocks(last, headers)
     if not headers or _hex_field(headers[-1]["parentHash"], 64) != _hex_field(before, 64):
         raise ValueError("the headers do not reach back to the first block")

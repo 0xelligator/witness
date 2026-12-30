@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3 (2026-12-30)
+
+- **Fixed: Arc is now refused by the check for missing receipts.** On Arc, USDC is also the native coin and can leave an account without a log at the token. `evidence.check()` in 0.5.2 accepted Arc and Arc testnet, and could answer `every_payment_has_a_receipt` when a native transfer had no receipt. It now raises `ValueError`, and so does `balances.all_transfers()`. We found this ourselves, on blocks we built. The 32 payments we published are on Base and are not affected. `x402:pay` and `onchain.check()` still work on Arc, within the limits stated in `docs/ARC.md`.
+
 ## 0.5.2 (2026-12-30)
 
 - **Payments with no receipt.** `runtime_witness.evidence` compares an agent's signed receipts with every USDC transfer its account made between two blocks, offline, and names what is missing, changed, repeated or invented. It refuses to answer when a block that may hold a payment is not there. See `docs/EVIDENCE.md`. Finding every log from the block filters was specified by Colibri, and proposed for Helios in a pull request that was closed (a16z/helios#830). This is a separate implementation.

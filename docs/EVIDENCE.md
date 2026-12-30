@@ -57,7 +57,7 @@ Needs `py_ecc`: `python -m pip install ".[finality]"` in a clone of this reposit
 
 - One account, one token, one chain. A payment from another wallet stays out of sight.
 - A file holds 64 MB unpacked and 1,000 receipts at most. On Base that is about a day for a quiet account, and a few hours for a busy one.
-- It relies on USDC writing a log for each transfer, which its public code does.
+- It relies on USDC writing a log for each transfer, which its public code does. On Arc, USDC is also the native coin, and a native transfer or a gas fee leaves no log at the token. No list of payments is complete there, so Arc is refused. Version 0.5.2 accepted it by mistake.
 - A receipt's time only has to be within an hour of its block.
 - It says nothing about delivery, or why the money moved.
 - The format is a draft (`witness-evidence-draft-1`) and may change.
