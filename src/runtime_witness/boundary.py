@@ -276,6 +276,7 @@ class Witness:
         self._ledger_id: str | None = None
         self._revoked: dict[str, str] = {}
         self._spent: dict[str, Decimal] = {}
+        self._bought: dict[tuple[str, Any], Decimal] = {}  # (authority, purchase) -> what its attempts count for
         self._allowed_receipts: set[str] = set()
         self._pending: dict[str, dict[str, Any]] = {}  # prepare receipt hash -> the prepare receipt
         self._last_line = b""
@@ -337,11 +338,9 @@ class Witness:
                 self._pending[r["receipt_hash"]] = r
             elif r.get("decision") == "recovered":
                 if r.get("resolution") == "charged":
-                    for ref in r["authority_chain"]:
-                        self._spent[ref] = self._spent.get(ref, Decimal(0)) + _dec(r["amount_eur"])
+                    self._charge(r["authority_chain"], r["amount_eur"], self._purchase(r))
             elif r.get("decision") == "allowed":
-                for ref in r["authority_chain"]:
-                    self._spent[ref] = self._spent.get(ref, Decimal(0)) + _dec(r["amount_eur"])
+                self._charge(r["authority_chain"], r["amount_eur"], self._purchase(r))
                 self._allowed_receipts.add(r["receipt_hash"])
             self._seq = r["seq"]
             self._prev_hash = r["receipt_hash"]
@@ -353,10 +352,41 @@ class Witness:
             self._sync()
             return float(self._spent.get(authority_ref or self.envelope.authority_ref, Decimal(0)))
 
-    def _reserved(self, authority_ref: str) -> Decimal:
-        """Amount held by prepared operations that never got an execute-phase receipt (in flight or crashed)."""
-        return sum((_dec(r["amount_eur"]) for r in self._pending.values() if authority_ref in r["authority_chain"]),
-                   Decimal(0))
+    def _purchase(self, action: dict[str, Any]) -> tuple[str, int] | None:
+        """The named purchase an x402:pay call is an attempt at. Its attempts share one payment number, so the token
+        settles one of them at most, and they count once. Only when the root envelope names purchases, and execute() then
+        runs only a rail bound to that envelope: another one would use other numbers. See pay_once.py."""
+        intent = action.get("intent") or {}
+        if intent.get("tool") != "x402:pay" or self.envelope.root_authority_ref() not in action.get("authority_chain", []) \
+                or not any(s.get("tool") == "x402:pay" and "purchases" in (s.get("constraints") or {}) for s in self.envelope.chain()[0].scopes):
+            return None
+        params = intent.get("params") or {}
+        name, copy = params.get("purchase"), params.get("copy", 1)
+        return (name, copy) if isinstance(name, str) and type(copy) is int else None  # anything else is for validate() to refuse
+
+    def _extra(self, authority_ref: str, amount: Any, purchase: tuple[str, int] | None) -> Decimal:
+        """What this action adds to the total: for another attempt at one purchase, only what it asks above the others."""
+        return _dec(amount) if purchase is None else max(Decimal(0), _dec(amount) - self._bought.get((authority_ref, purchase), Decimal(0)))
+
+    def _charge(self, refs: list[str], amount: Any, purchase: tuple[str, int] | None) -> None:
+        for ref in refs:
+            extra = self._extra(ref, amount, purchase)
+            self._spent[ref] = self._spent.get(ref, Decimal(0)) + extra
+            if purchase is not None:
+                self._bought[(ref, purchase)] = self._bought.get((ref, purchase), Decimal(0)) + extra
+
+    def _reserved(self, authority_ref: str, purchase: tuple[str, int] | None = None, amount: Any = 0) -> Decimal:
+        """Amount held by prepared operations that never got an execute-phase receipt (in flight or crashed), with this
+        action added. Several attempts at one purchase hold what the dearest one asks above what is already counted."""
+        held, attempts = Decimal(0) if purchase else _dec(amount), {purchase: _dec(amount)} if purchase else {}
+        for r in self._pending.values():
+            if authority_ref in r["authority_chain"]:
+                named = self._purchase(r)
+                if named is None:
+                    held += _dec(r["amount_eur"])
+                else:
+                    attempts[named] = max(attempts.get(named, Decimal(0)), _dec(r["amount_eur"]))
+        return held + sum((self._extra(authority_ref, most, named) for named, most in attempts.items()), Decimal(0))
 
     def _append(self, payload: dict[str, Any]) -> dict[str, Any]:
         ledger_id = self._ledger_id or self._requested_ledger_id or secrets.token_hex(16)
@@ -435,8 +465,7 @@ class Witness:
                 "result_hash": sha256_prefixed(canonical_json({"recovered": op_id, "resolution": resolution})),
                 "result_summary": _clean(f"recovered: {resolution}")})
             if resolution == "charged":
-                for ref in prep["authority_chain"]:
-                    self._spent[ref] = self._spent.get(ref, Decimal(0)) + _dec(prep["amount_eur"])
+                self._charge(prep["authority_chain"], prep["amount_eur"], self._purchase(prep))
             return receipt
 
     # ----- revocation and export
@@ -676,10 +705,11 @@ class Witness:
                 valid = False
             if not valid:
                 deny("envelope is outside its validity window", "ENVELOPE_NOT_VALID")
+            purchase = self._purchase(base)
             for e in env.chain():
                 if _dec(amount) > _dec(e.budget["max_per_action"]):
                     deny(f"amount above max_per_action of {e.agent_id}", "BUDGET_EXCEEDED")
-                if (self._spent.get(e.authority_ref, Decimal(0)) + self._reserved(e.authority_ref) + _dec(amount)
+                if (self._spent.get(e.authority_ref, Decimal(0)) + self._reserved(e.authority_ref, purchase, amount)
                         > _dec(e.budget["max_total"])):
                     deny(f"total budget of {e.agent_id} exceeded", "BUDGET_EXCEEDED")
 
@@ -711,6 +741,9 @@ class Witness:
                             validator(params, constraints, amount)
                         except (ValueError, KeyError, TypeError) as exc:
                             raise _Denied(f"constraint check failed: {exc}", "CONSTRAINT_VIOLATION") from exc
+                    if purchase is not None and getattr(self.tool_handlers[tool], "mandate", None) != env.root_authority_ref():
+                        raise _Denied("the payment rail is bound to another envelope: its attempts would not share one number",
+                                      "CONSTRAINT_VIOLATION")
                     runner = lambda: self._run_handler(tool, params)
             except _Denied as d:
                 deny(d.reason, d.error_code)
@@ -736,7 +769,6 @@ class Witness:
                 result = {"error": type(exc).__name__, "detail": _clean(str(exc))}
                 summary = f"{tool}: raised {type(exc).__name__}"
             receipt = record("allowed", result, summary)
-            for ref in env.authority_chain():
-                self._spent[ref] = self._spent.get(ref, Decimal(0)) + _dec(amount)
+            self._charge(env.authority_chain(), amount, purchase)
             self._tls.last_output = self._tls.__dict__.pop("raw", result)
             return receipt

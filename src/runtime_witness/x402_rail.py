@@ -13,6 +13,9 @@ Order of events for one call:
 5. the receipt commits to the signed authorization, the settlement response (transaction hash) and the
    SHA-256 of the body that was delivered.
 
+When the envelope names its purchases, `purchase` and `copy` are required and the payment number is computed from them:
+the same purchase can then be paid only once, whatever is lost on the way. See pay_once.py.
+
 The wallet key is created by `runtime-witness-mcp init` next to the boundary key, outside the sandbox.
 """
 
@@ -20,13 +23,18 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
+import time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import urlparse
 
 from .boundary import ActionNotExecuted
+from .pay_once import CANCELLED, OPEN, SETTLED, USED, Journal, TokenReader, check_payment, check_purchases, payment_number
 
+_BAD_URL = re.compile(r"[\\\s\x00-\x1f\x7f]")
+_ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 TOOL = "x402:pay"
 CURRENCY = "USDC"
@@ -38,15 +46,22 @@ USDC_CONTRACTS = {
     "eip155:5042": "0x3600000000000000000000000000000000000000",      # Arc
     "eip155:5042002": "0x3600000000000000000000000000000000000000",   # Arc testnet
 }
-ALLOWED_CONSTRAINTS = {"allowed_destinations", "max_amount", "networks", "assets", "allowed_hosts"}
+ALLOWED_CONSTRAINTS = {"allowed_destinations", "max_amount", "networks", "assets", "allowed_hosts", "purchases", "payer"}
 
 
 def _url_problem(url: Any, hosts: list[str] | None) -> str | None:
     if not isinstance(url, str):
         return "url must be a string"
-    p = urlparse(url)
-    if p.username or p.password or "\\" in url:
-        return "url with userinfo or backslash"
+    if _BAD_URL.search(url):
+        return "url with a backslash, a space or a control character"
+    try:
+        p = urlparse(url)
+        if p.port == 0 or not p.hostname:  # reading the port raises when it is not a number
+            return "url without a host, or with port 0"
+    except ValueError as exc:
+        return f"url cannot be read: {exc}"
+    if p.username or p.password:
+        return "url with userinfo"
     local = p.hostname in LOCAL_HOSTS
     if p.scheme != "https" and not (p.scheme == "http" and local):
         return "url must be https (plain http only for a local test seller)"
@@ -64,8 +79,9 @@ def validate(params: dict[str, Any], constraints: dict[str, Any], amount: float)
     if isinstance(moved, bool) or not isinstance(moved, (int, float)) or moved != amount or amount <= 0:
         raise ValueError("params.amount must be positive and equal the receipt amount")
     to = params.get("to")
-    if not isinstance(to, str):
+    if not isinstance(to, str) or not _ADDRESS.fullmatch(to):
         raise ValueError("params.to must be an address")
+    atomic(amount)  # USDC has six decimals: a smaller amount can never be paid
     if "allowed_destinations" in constraints and to.lower() not in {a.lower() for a in constraints["allowed_destinations"]}:
         raise ValueError(f"payee {to!r} not allowed")
     if "max_amount" in constraints and amount > constraints["max_amount"]:
@@ -76,6 +92,20 @@ def validate(params: dict[str, Any], constraints: dict[str, Any], amount: float)
         raise ValueError(f"asset {params.get('asset')!r} not allowed")
     if USDC_CONTRACTS.get(params.get("network")) != str(params.get("asset", "")).lower():
         raise ValueError(f"asset {params.get('asset')!r} is not a known USDC contract on {params.get('network')!r}")
+    if "purchases" in constraints:
+        # Another chain, token or wallet has its own numbers, so a purchase could be paid there a second time.
+        if any(len({str(v).lower() for v in constraints.get(k) or []}) != 1 for k in ("networks", "assets")) or not constraints.get("payer"):
+            raise ValueError("an envelope that names purchases must fix one network, one asset and the payer")
+        if str(params.get("payer", "")).lower() != str(constraints["payer"]).lower():
+            raise ValueError(f"payer {params.get('payer')!r} is not the envelope's")
+        copies = check_purchases(constraints["purchases"]).get(params.get("purchase"))
+        copy = params.get("copy", 1)
+        if copies is None:
+            raise ValueError(f"purchase {params.get('purchase')!r} is not in the envelope")
+        if type(copy) is not int or not 1 <= copy <= copies:
+            raise ValueError(f"copy {copy!r} of {params['purchase']!r}: the envelope allows {copies}")
+    elif "purchase" in params or "copy" in params:
+        raise ValueError("the envelope names no purchases")
     why = _url_problem(params.get("url"), constraints.get("allowed_hosts"))
     if why:
         raise ValueError(why)
@@ -111,9 +141,14 @@ def load_or_create_wallet(path: Path) -> Any:
 
 
 class X402Rail:
-    """Handler for `x402:pay`. `session` is a requests-like object (tests pass their own)."""
+    """Handler for `x402:pay`. `session` is a requests-like object (tests pass their own).
 
-    def __init__(self, account: Any, session: Any = None, timeout: float = 30.0) -> None:
+    For envelopes that name their purchases: `mandate` is the reference of the root envelope, `journal` a folder outside
+    the sandbox, `chain` an optional TokenReader. Only `mandate` protects the money. The other two help the agent get what
+    it paid for."""
+
+    def __init__(self, account: Any, session: Any = None, timeout: float = 30.0, mandate: str | None = None,
+                 journal: Path | None = None, chain: TokenReader | None = None, attempts: int = 3, pause: float = 1.0) -> None:
         from x402 import x402ClientSync
         from x402.http.x402_http_client import x402HTTPClientSync
         from x402.mechanisms.evm.exact.client import ExactEvmScheme
@@ -127,6 +162,8 @@ class X402Rail:
         self.session = session
         self.timeout = timeout
         self.address = account.address
+        self.account, self.mandate, self.chain, self.attempts, self.pause = account, mandate, chain, attempts, pause
+        self.journal = Journal(journal) if journal is not None else None
         client = x402ClientSync()
         client.register("eip155:*", ExactEvmScheme(signer=EthAccountSigner(account)))
         self.http = x402HTTPClientSync(client)
@@ -134,19 +171,14 @@ class X402Rail:
     def _get(self, url: str, headers: dict[str, str] | None = None) -> Any:
         return self.session.get(url, headers=headers or {}, timeout=self.timeout, allow_redirects=False)
 
-    def __call__(self, params: dict[str, Any]) -> dict[str, Any]:
+    def _offer(self, first: Any, params: dict[str, Any]) -> Any:
+        """The seller's live offer, narrowed to what was authorized. Raises before anything is signed when it differs."""
         from x402.schemas import PaymentRequired
 
-        url = params["url"]
-        first = self._get(url)
-        if first.status_code != 402:
-            return {"paid": False, "status": first.status_code, "reason": "no payment required",
-                    "body_sha256": "sha256:" + hashlib.sha256(first.content).hexdigest()}
-
-        def header(resp: Any) -> Callable[[str], str | None]:
-            return lambda name: resp.headers.get(name)
-
-        required = self.http.get_payment_required_response(header(first), _json_or_none(first))
+        try:
+            required = self.http.get_payment_required_response(first.headers.get, _json_or_none(first))
+        except Exception as exc:  # whatever the seller wrote, nothing is signed yet
+            raise OfferMismatch(f"the seller's offer cannot be read: {type(exc).__name__}") from exc
         want_amount = atomic(params["amount"])
         match = [r for r in required.accepts
                  if r.scheme == "exact" and r.network == params["network"]
@@ -156,13 +188,12 @@ class X402Rail:
             offered = [{"network": r.network, "pay_to": r.pay_to, "asset": r.asset, "amount": r.amount}
                        for r in required.accepts]
             raise OfferMismatch(f"live offer differs from the authorized payment: {offered}")
+        return PaymentRequired(x402_version=required.x402_version, resource=required.resource,
+                               accepts=[match[0]], extensions=required.extensions)
 
-        narrowed = PaymentRequired(x402_version=required.x402_version, resource=required.resource,
-                                   accepts=[match[0]], extensions=required.extensions)
-        payload = self.http.create_payment_payload(narrowed)
-        second = self._get(url, self.http.encode_payment_signature_header(payload))
+    def _reply(self, second: Any, requirement: dict[str, Any], payment: dict[str, Any]) -> dict[str, Any]:
         try:
-            settle = self.http.get_payment_settle_response(header(second))
+            settle = self.http.get_payment_settle_response(second.headers.get)
             settlement = {"success": settle.success, "transaction": settle.transaction, "network": settle.network,
                           "payer": settle.payer, "error_reason": settle.error_reason}
         except ValueError:
@@ -171,11 +202,199 @@ class X402Rail:
             "paid": second.status_code == 200 and bool(settlement and settlement["success"]),
             "status": second.status_code,
             "payer": self.address,
-            "requirement": match[0].model_dump(by_alias=True),
-            "authorization": payload.payload,
+            "requirement": requirement,
+            "authorization": payment,
             "settlement": settlement,
             "body_sha256": "sha256:" + hashlib.sha256(second.content).hexdigest(),
         }
+
+    def __call__(self, params: dict[str, Any]) -> dict[str, Any]:
+        if "purchase" in params:
+            return self._once(params)
+        url = params["url"]
+        try:
+            first = self._get(url)
+            if first.status_code != 402:
+                raise ActionNotExecuted(f"the seller asked for no payment (HTTP {first.status_code}), nothing was signed")
+            offer = self._offer(first, params)
+            payload = self.http.create_payment_payload(offer)
+            header = self.http.encode_payment_signature_header(payload)
+        except ActionNotExecuted:
+            raise
+        except Exception as exc:  # the payment had not left: a denial, and the budget is untouched
+            raise ActionNotExecuted(f"nothing was sent: {type(exc).__name__}: {exc}") from exc
+        second = self._get(url, header)
+        return self._reply(second, offer.accepts[0].model_dump(by_alias=True), payload.payload)
+
+    @staticmethod
+    def _free(first: Any) -> dict[str, Any]:
+        return {"paid": False, "status": first.status_code, "reason": "no payment required",
+                "body_sha256": "sha256:" + hashlib.sha256(first.content).hexdigest()}
+
+    def _once(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Pay for one named purchase, or claim it if it is paid already. `answer` says what became of the goods, `paid` what
+        became of the money: True, False, or None when nobody shows it.
+
+        delivered               the seller handed the goods over, and the money left, or nobody shows if it did
+        delivered_not_settled   the seller handed the goods over, and the money has not left so far
+        paid_not_delivered      the money left, the goods did not come
+        not_settled             no goods, and the money has not left so far
+        used_or_cancelled       no goods, and the number is used up: paid or withdrawn, the node does not show which
+        unknown                 no goods, and no node says anything
+        already_paid            paid earlier on other terms, or the signed payment cannot be found again
+        cancelled               the wallet's key withdrew this number, nothing can be bought with it any more
+        free                    the seller asked for nothing, and no payment of ours can settle any more
+
+        `open_until` is there when a payment we signed can still settle, up to that time. `paid_according_to` says whose word
+        `paid` is: the chain's, or only the seller's. In every case the call can be repeated: the number is the same, so the
+        money leaves once at most. When nothing was signed or sent, ActionNotExecuted is raised instead."""
+        if self.mandate is None:
+            raise ActionNotExecuted("this rail was not given the envelope's reference")
+        if str(params.get("payer", "")).lower() != self.address.lower():
+            raise ActionNotExecuted(f"this rail pays from {self.address}, not from the wallet the envelope names")
+
+        def number_of(copy: int) -> str:
+            return payment_number(self.mandate, self.address, params["network"], params["asset"], params["purchase"], copy)
+
+        copy, url = params.get("copy", 1), params["url"]
+        number, terms = number_of(copy), (params["to"].lower(), int(atomic(params["amount"])))
+        about = {"purchase": params["purchase"], "copy": copy, "number": number, "payer": self.address}
+        if copy > 1 and not (self.journal and self.journal.delivered(number_of(copy - 1))):
+            # An agent that lost an answer may ask for "another one". It has to claim the first one before.
+            raise ActionNotExecuted(f"no sign that copy {copy - 1} was paid and delivered: ask for it again, it cannot be paid twice")
+
+        payment, offer = (self.journal.read(self.address, number) if self.journal else None) or (None, None)
+        kept, problem, sent = payment is not None, None, False
+        state, real = self._state(number)
+
+        def look() -> None:
+            """Used, settled and cancelled are for good, so a node that falls silent does not undo them. Open is not."""
+            nonlocal state, real
+            now, found = self._state(number)
+            if now in (OPEN, SETTLED, CANCELLED) or state in (OPEN, None):
+                state, real = now, found
+
+        def live() -> int | None:
+            """Until when a payment we signed can still settle."""
+            until = check_payment(payment, self.address, number)["valid_before"] if payment else 0
+            return until if state in (OPEN, None) and until > time.time() else None
+
+        def answer(name: str, paid: bool | None, **more: Any) -> dict[str, Any]:
+            until = live() if paid is not True else None
+            return {**about, "answer": name, "paid": paid, **({"open_until": until} if until else {}), **more}
+
+        def goods(more: dict[str, Any], seller: bool | None) -> dict[str, Any]:
+            """The seller handed something over. The chain says if it was paid. The seller's word only counts when no node speaks."""
+            for attempt in range(self.attempts):
+                look()
+                if state != OPEN or not seller:
+                    break
+                time.sleep(self.pause)  # the node may be a few blocks behind the seller
+            paid = {SETTLED: True, CANCELLED: False, OPEN: False}.get(state, True if seller else None)
+            if self.journal and paid:
+                self.journal.set_delivered(number)
+            by = {"paid_according_to": "chain" if state in (SETTLED, CANCELLED, OPEN) else "seller"} if paid is not None else {}
+            return {**more, **answer("delivered_not_settled" if paid is False else "delivered", paid, **by)}
+
+        for attempt in range(self.attempts + 1):
+            if state == CANCELLED:
+                if not sent:
+                    raise ActionNotExecuted("cancelled: the wallet's key withdrew this number, nothing can be bought with it")
+                return answer("cancelled", False)
+            if state == SETTLED:
+                # What really settled: another copy of this agent, or an earlier try on other terms, may have come first.
+                real = real or payment
+                was = check_payment(real, self.address, number) if real else None
+                if was is None or (was["to"], was["value"]) != terms:
+                    return answer("already_paid", True, earlier=was, paid_according_to="chain")
+                if payment is None or check_payment(payment, self.address, number) != was:
+                    # Same payment, and the same text too: some sellers recognize it by its bytes.
+                    payment = {**real, "authorization": {**real["authorization"], "from": self.address, "to": params["to"]}}
+            elif payment is not None:
+                was = check_payment(payment, self.address, number)
+                if state != USED and ((was["to"], was["value"]) != terms or was["valid_before"] <= time.time() + 5):
+                    payment = offer = None  # signing again is safe, whatever became of the other one: same number
+            if state == USED and payment is None:
+                return answer("used_or_cancelled", None)
+            if attempt == self.attempts:
+                break
+            if attempt:
+                time.sleep(self.pause)
+            try:
+                if payment is None or offer is None:
+                    first = self._get(url)
+                    if first.status_code == 200:
+                        if state in (SETTLED, USED) or live() or state is None and (kept or sent):
+                            return goods(self._free(first), None)
+                        if not kept and not sent:
+                            raise ActionNotExecuted("free: the seller asked for no payment, nothing was signed")
+                        return answer("free", False, **{k: v for k, v in self._free(first).items() if k != "paid"})
+                    if first.status_code != 402:
+                        problem = f"HTTP {first.status_code}"
+                        continue
+                    offer = self._offer(first, params).model_dump(by_alias=True, mode="json")
+                if payment is None:
+                    payment = self._sign(offer["accepts"][0], number)
+                    if self.journal:  # only what was signed here: a node's word never replaces it
+                        try:
+                            self.journal.write(number, payment, offer)  # before it is sent, never after
+                        except OSError as exc:
+                            raise ActionNotExecuted(f"the journal cannot be written, nothing was sent: {exc}") from exc
+                sent = True
+                second = self._get(url, self._header(offer, payment, number))
+                reply = self._reply(second, offer["accepts"][0], payment)
+                said = reply["settlement"]["success"] if reply["settlement"] else None
+                if second.status_code == 200 and said is not False:
+                    return goods(reply, said)
+                problem = f"HTTP {second.status_code}" + (", the seller says it did not settle" if said is False else "")
+            except OfferMismatch as exc:
+                if not sent and state not in (SETTLED, USED):
+                    raise
+                problem = str(exc)
+            except OSError as exc:  # requests' own errors are OSErrors: the connection was cut, or nothing came in time
+                problem = type(exc).__name__
+            except ActionNotExecuted:
+                raise
+            except Exception as exc:
+                if sent:
+                    raise  # the payment may have left: the boundary records it and counts it
+                if state not in (SETTLED, USED):
+                    raise ActionNotExecuted(f"nothing was sent: {type(exc).__name__}") from exc
+                problem = type(exc).__name__
+            look()
+        if not sent and state not in (SETTLED, USED):
+            raise ActionNotExecuted(f"nothing was sent: {problem}")
+        name, paid = {SETTLED: ("paid_not_delivered", True), USED: ("used_or_cancelled", None), OPEN: ("not_settled", False)}.get(state, ("unknown", None))
+        return answer(name, paid, authorization=payment, reason=problem, **({"paid_according_to": "chain"} if paid is not None else {}))
+
+    def _state(self, number: str) -> tuple[str | None, dict[str, Any] | None]:
+        return self.chain.state(self.address, number) if self.chain else (None, None)
+
+    def _sign(self, req: dict[str, Any], number: str) -> dict[str, Any]:
+        extra = req.get("extra") or {}
+        if extra.get("assetTransferMethod", "eip3009") != "eip3009":
+            raise OfferMismatch("the seller wants another transfer method, whose numbers this token does not check")
+        if not isinstance(extra.get("name"), str) or not isinstance(extra.get("version"), str):
+            raise OfferMismatch("the seller does not name the token to sign for")
+        now = int(time.time())
+        a = {"from": self.address, "to": req["payTo"], "value": req["amount"], "validAfter": "0",
+             "validBefore": str(now + min(max(int(req.get("maxTimeoutSeconds") or 60), 30), 3600)), "nonce": number}
+        kinds = [("from", "address"), ("to", "address"), ("value", "uint256"), ("validAfter", "uint256"), ("validBefore", "uint256"), ("nonce", "bytes32")]
+        signed = self.account.sign_typed_data(
+            {"name": extra.get("name"), "version": extra.get("version"), "chainId": int(req["network"].split(":")[1]), "verifyingContract": req["asset"]},
+            {"TransferWithAuthorization": [{"name": n, "type": t} for n, t in kinds]},
+            {**a, **{k: int(a[k]) for k in ("value", "validAfter", "validBefore")}})
+        return {"authorization": a, "signature": "0x" + bytes(signed.signature).hex()}
+
+    def _header(self, offer: dict[str, Any], payment: dict[str, Any], number: str) -> dict[str, str]:
+        from x402.extensions.payment_identifier import append_payment_identifier_to_extensions
+        from x402.schemas import PaymentPayload
+
+        extensions = dict(offer.get("extensions") or {})
+        append_payment_identifier_to_extensions(extensions, "pay_" + number[2:])  # only when the seller asks for one
+        return self.http.encode_payment_signature_header(PaymentPayload.model_validate(
+            {"x402Version": offer["x402Version"], "payload": payment, "accepted": offer["accepts"][0],
+             "resource": offer.get("resource"), "extensions": extensions or None}))
 
 
 def _json_or_none(resp: Any) -> Any:

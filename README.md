@@ -2,17 +2,38 @@
 
 # WITNESS
 
-An agent authorised an x402 payment. Did the money move?
+**Find the payment your AI agent didn't report.**
 
-WITNESS checks offline whether the signed receipt matches a transfer in the blockchain records you supply.
+An agent signs a receipt for each thing it buys. A signature shows who wrote a receipt. It cannot show the one nobody handed over.
 
-**[Replay the Base Sepolia test](https://github.com/0xelligator/witness/releases/tag/v0.5.1)** · [Check a sample receipt](https://0xelligator.github.io/witness/) · [USDC on Arc testnet](#usdc-on-arc-testnet) · [MCP quickstart](#mcp-quickstart) · [Contact](#contact--security)
+WITNESS compares those receipts with every USDC transfer the account made, read from the blocks themselves. A receipt that is missing, changed or made up gets named. It runs offline.
 
-A contributor replayed the evidence and [confirmed the transfer of 0.01 test USDC](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7760901930) through their own RPC endpoint. Independent reproduction of the hardware setup remains open.
+**[Hide a receipt and see](https://0xelligator.github.io/witness/)** · [How it works](docs/EVIDENCE.md) · [Check a sample bundle](https://0xelligator.github.io/witness/check.html) · [MCP quickstart](#mcp-quickstart) · [Contact](#contact--security)
 
-In an [earlier test](https://github.com/0xelligator/witness/releases/tag/v0.5.0), the recording stopped **94 seconds before the authorisation expired**. We found no matching transfer in that window. The payment could still have settled later.
+```sh
+git clone https://github.com/0xelligator/witness
+cd witness
+python -m pip install ".[finality]"
+python evidence/2026-12-29-base-32-payments/check.py --hide 21
+```
 
-A match cannot prove delivery. A missing match cannot tell you whether it is safe to pay again.
+```
+571 blocks, 33 opened, 32 payments, 31 receipts
+No receipt: 0.005 USDC to 0x589a2314a2e05f45e40c4823da3ba58d421db3d8, 24 November 2026, 12:20:54 UTC, block 61662395
+the_receipts_do_not_match
+```
+
+The 32 payments are real and public. We made the receipts for this test.
+
+## New in 0.5.2
+
+- **Every payment, or no answer.** If a block that may hold a payment is not in the file, the check refuses.
+- **No Base node to believe.** For blocks a few days old, `--from-ethereum` works out the Base block hash from the signatures of Ethereum's validators. [What that rests on](docs/EVIDENCE.md#base-blocks-from-ethereum).
+- **One purchase, one payment.** Name the purchases in the signed budget, and an agent that lost an answer cannot pay for the same thing twice. [How](docs/X402.md#one-purchase-one-payment).
+
+It covers one account, one token and one chain at a time. It cannot show whether what was bought was delivered.
+
+A contributor replayed our Base Sepolia evidence and [confirmed the transfer of 0.01 test USDC](https://github.com/x402-foundation/x402/issues/3500#issuecomment-7760901930) through their own RPC endpoint. Independent reproduction of the hardware setup remains open.
 
 Experimental and unaudited. [Read the limits](#limits).
 
@@ -58,7 +79,7 @@ Ask the agent to call `budget` first. Review `~/.witness/policy.json` before all
 
 ## Check a receipt
 
-The [browser verifier](https://0xelligator.github.io/witness/) includes two copies of a seven-receipt bundle. One amount changed after signing. Try both, then replay an external challenge. Files stay in your browser. To work offline, save [index.html](docs/index.html) using GitHub's raw download button and open it locally.
+The [browser verifier](https://0xelligator.github.io/witness/check.html) includes two copies of a seven-receipt bundle. One amount changed after signing. Try both, then replay an external challenge. Files stay in your browser. To work offline, save [check.html](docs/check.html) using GitHub's raw download button and open it locally.
 
 ## x402 payment evidence
 
@@ -342,6 +363,8 @@ Add `--expect-ledger <id>` to refuse a bundle exported from any other ledger.
 **v0.3.** Independent checkpoints: observer cosignatures, quorums, compact Merkle consistency proofs. Hybrid Ed25519 + ML-DSA-65 signatures. One-command reproduction. A hardware run of the launcher with cage and wallet.
 
 **v0.4.** An MCP server, so any MCP agent goes through a boundary without code changes. Payments to x402 sellers, with a real settlement on Base Sepolia. Tier 3 dispute test cases with hardware-attested completeness.
+
+**v0.5.** x402 payments from an attested launch, one of them bound to an external developer's challenge. USDC on Arc testnet. Closing an authorization that never settled. Payments with no receipt, found from the blocks. One purchase, one payment.
 
 **Next, not implemented.** A reproduction by a third party. The boundary above the guest kernel, at VMPL0 through an SVSM, so a kernel exploit cannot reach the keys. Reports at checkpoints for long runs. Observers run by independent parties. An SLH-DSA variant of the hybrid signatures. `SPEC.md` with test vectors.
 

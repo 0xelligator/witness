@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any, Callable
@@ -97,6 +98,14 @@ def _budget(policy: dict[str, Any]) -> tuple[str, float, float]:
     return currency, limits[0], limits[1]
 
 
+def _wallet(lay: Layout) -> Any:
+    try:
+        from .x402_rail import load_or_create_wallet
+        return load_or_create_wallet(lay.x402_wallet)
+    except ImportError as exc:
+        raise SystemExit('x402 payments need: pip install "runtime-witness[mcp,x402] @ git+https://github.com/0xelligator/witness"') from exc
+
+
 def init_home(home: str | Path, reissue: bool = False) -> dict[str, str]:
     """Create the key, a default policy (if none), the signed envelope and the sandbox. Idempotent."""
     lay = Layout(home)
@@ -139,11 +148,7 @@ def init_home(home: str | Path, reissue: bool = False) -> dict[str, str]:
 
     info = {"home": str(lay.home), "sandbox": str(lay.sandbox), "fingerprint": key_fingerprint(key.public_key())}
     if any(s.get("tool") == "x402:pay" for s in policy["scopes"]):
-        try:
-            from .x402_rail import load_or_create_wallet
-        except ImportError:  # pragma: no cover
-            raise SystemExit("x402 payments need: pip install 'runtime-witness[x402]'")
-        info["x402_wallet"] = load_or_create_wallet(lay.x402_wallet).address
+        info["x402_wallet"] = _wallet(lay).address
     return info
 
 
@@ -188,6 +193,15 @@ class WitnessTools:
             tool_handlers=handlers,
             tool_validators=validators,
         )
+        self.rail = x402_rail
+        if hasattr(x402_rail, "mandate"):  # an X402Rail
+            from .pay_once import Journal
+
+            root = self.witness.envelope.root_authority_ref()
+            if x402_rail.mandate not in (None, root):  # type: ignore[union-attr]
+                raise ValueError("this rail is bound to another envelope; make a new one")
+            x402_rail.mandate = root  # type: ignore[union-attr]
+            x402_rail.journal = x402_rail.journal or Journal(self.layout.state / "payments")  # type: ignore[union-attr]
         self.fingerprint = key_fingerprint(self.witness._private_key.public_key())
         self.scoped = {s.get("tool") for s in self.witness.envelope.scopes}
 
@@ -211,8 +225,11 @@ class WitnessTools:
         return self._call("payment:transfer", {"to": to, "amount": amount_eur}, amount_eur=amount_eur,
                           reason=reason or None)
 
-    def pay_x402(self, url: str, to: str, amount: float, network: str, asset: str, reason: str = "") -> str:
-        params = {"url": url, "to": to, "amount": amount, "network": network, "asset": asset}
+    def pay_x402(self, url: str, to: str, amount: float, network: str, asset: str, reason: str = "",
+                 purchase: str = "", copy: int = 1) -> str:
+        params: dict[str, Any] = {"url": url, "to": to, "amount": amount, "network": network, "asset": asset}
+        if purchase:
+            params |= {"purchase": purchase, "copy": copy, "payer": getattr(self.rail, "address", None)}
         return self._call("x402:pay", params, amount_eur=amount, reason=reason or None)
 
     def budget(self) -> str:
@@ -234,7 +251,7 @@ def build_server(tools: WitnessTools) -> Any:
         try:
             from mcp.server.fastmcp import FastMCP as Server  # mcp 1.x
         except ImportError as exc:
-            raise SystemExit("the MCP server needs the mcp package: pip install 'runtime-witness[mcp]'") from exc
+            raise SystemExit('the MCP server needs: pip install "runtime-witness[mcp] @ git+https://github.com/0xelligator/witness"') from exc
 
     server = Server("witness", instructions=(
         "Every call goes through a WITNESS boundary and leaves a signed receipt, allowed or denied. "
@@ -260,10 +277,12 @@ def build_server(tools: WitnessTools) -> Any:
 
     if "x402:pay" in tools.scoped and "x402:pay" in tools.witness.tool_handlers:
         @server.tool()
-        def pay_x402(url: str, to: str, amount: float, network: str, asset: str, reason: str = "") -> str:
+        def pay_x402(url: str, to: str, amount: float, network: str, asset: str, reason: str = "",
+                     purchase: str = "", copy: int = 1) -> str:
             """Buy an x402 resource. to, amount (token units), network and asset must match the seller's offer
-            and the envelope; if the live offer differs, nothing is signed."""
-            return tools.pay_x402(url, to, amount, network, asset, reason)
+            and the envelope; if the live offer differs, nothing is signed. When the envelope names purchases, give the
+            name. If an answer is lost, call again with the same name and copy: it cannot be paid twice."""
+            return tools.pay_x402(url, to, amount, network, asset, reason, purchase, copy)
 
     @server.tool()
     def budget() -> str:
@@ -286,6 +305,7 @@ def main(argv: list[str] | None = None) -> int:
     p_init.add_argument("--reissue", action="store_true", help="sign a new envelope from policy.json")
     p_serve = sub.add_parser("serve", help="run the stdio MCP server")
     p_serve.add_argument("--home", default="~/.witness")
+    p_serve.add_argument("--rpc", help="a node of the payment chain, to say whether a payment settled when the answer was lost")
     p_serve.add_argument("--payments", choices=["off", "simulated", "x402"], default="off",
                          help="'simulated' moves no money and says so in every receipt; 'x402' pays x402 sellers")
     args = parser.parse_args(argv)
@@ -300,13 +320,25 @@ def main(argv: list[str] | None = None) -> int:
             print(f"x402 wallet {info['x402_wallet']}  (fund it before paying)")
         return 0
 
+    if not Layout(args.home).key.exists():
+        raise SystemExit(f"nothing to serve in {args.home}, run this first: runtime-witness-mcp init --home {args.home}")
+
     handler = simulated_payment if args.payments == "simulated" else None
     rail = None
     if args.payments == "x402":
-        from .x402_rail import X402Rail, load_or_create_wallet
+        from .pay_once import TokenReader
+        from .x402_rail import X402Rail
 
-        rail = X402Rail(load_or_create_wallet(Layout(args.home).x402_wallet))
+        rail = X402Rail(_wallet(Layout(args.home)))
     tools = WitnessTools(args.home, payment_handler=handler, x402_rail=rail)
+    if rail is not None and args.rpc:
+        # Each scope has to fix both. One that leaves them open could pay elsewhere, and this node would not see it.
+        limits = [s.get("constraints") or {} for s in tools.witness.envelope.scopes if s.get("tool") == "x402:pay"]
+        pairs = {(" ".join(c.get("assets") or []).lower(), " ".join(c.get("networks") or [])) for c in limits}
+        token, network = pairs.pop() if len(pairs) == 1 else ("", "")
+        if not re.fullmatch(r"0x[0-9a-f]{40}", token) or not re.fullmatch(r"eip155:[1-9][0-9]*", network):
+            raise SystemExit("--rpc needs an envelope that allows exactly one asset on one eip155 network")
+        rail.chain = TokenReader(args.rpc, token, int(network.split(":")[1]))
     print(f"witness: boundary {tools.fingerprint}, ledger {tools.layout.ledger}", file=sys.stderr)
     build_server(tools).run("stdio")
     return 0

@@ -1,12 +1,28 @@
 # Changelog
 
-## Unreleased
+## 0.5.2 (2026-12-30)
 
+- **Payments with no receipt.** `runtime_witness.evidence` compares an agent's signed receipts with every USDC transfer its account made between two blocks, offline, and names what is missing, changed, repeated or invented. It refuses to answer when a block that may hold a payment is not there. See `docs/EVIDENCE.md`. Finding every log from the block filters was specified by Colibri, and proposed for Helios in a pull request that was closed (a16z/helios#830). This is a separate implementation.
+- `evidence/2026-12-29-base-32-payments/`: 32 real payments on Base, reported by twzrd-sol on x402-foundation/x402#4367, with receipts we made. `docs/make-it-disappear.html` checks the same file in a browser with a second verifier, written in JavaScript. The site opens on it. The checker for sample bundles moved to `docs/check.html`.
+- **A Base block hash from Ethereum.** `runtime_witness.base_finality` follows a Base checkpoint from a final Ethereum block to a Base block hash. `runtime_witness.finality` gets that Ethereum block from the sync committee's signatures. Extra `[finality]`.
+- **One purchase, one payment.** An envelope can name its purchases. The EIP-3009 nonce is then computed from the purchase, and the token refuses a second payment. See `docs/X402.md`.
+- `runtime_witness.balances` shows money that left without a receipt from two proved balances. `runtime_witness.closure_proof` closes an authorization from a storage proof instead of a node's answer, as Roberto Locatelli suggested on x402-foundation/wg-tax#10.
+- `x402:pay`: an amount with more than six decimals, an impossible port, a space in the URL or a malformed payee is denied before anyone is contacted. An offer that cannot be read costs nothing. Before, some of these were recorded as allowed and counted against the budget, although no payment had left.
+- `onchain.check()` also refuses a receipt set when USDC left the payer by a plain transfer or by Permit2, and when the amount in a receipt differs from the one signed. `onchain.judge_budget()` compares what left the account with a cap. A chain read about another payer, token or chain is refused without naming payments, the case of an address no longer matters, and `onchain.read_chain()` refuses a node of another chain.
+- `runtime_witness.closure_permit2` closes x402 `exact` payments signed for Permit2. The deadline is inclusive, and a set nonce bit is never read as a payment: another permit or a cancellation can set it. The boundary was raised by XFuel-Lab on [x402-foundation/wg-tax#10](https://github.com/x402-foundation/wg-tax/issues/10). Local chain only so far.
+- `closure.close()` names its method and the comparison it applied.
 - `runtime_witness.closure` says when an EIP-3009 authorization with no settlement can be closed. It reads `authorizationState` at the node's finalized block and returns `open`, `expired_unused`, `cancelled`, `used` or `could_not_be_checked`. A failed or partial read never closes an entry. The conditions were raised by minikwave on [x402-foundation/wg-tax#10](https://github.com/x402-foundation/wg-tax/issues/10). Checked on a local chain against the source of `FiatTokenV2_2`, then on Base Sepolia and Arc testnet: `evidence/2026-12-23-closure-public-networks/`. The authorization left unsettled in run 3 of v0.5.0 is now `expired_unused`. A real cancellation has only been checked locally.
 - USDC on Arc and Arc testnet: `x402:pay` accepts both networks, and `onchain.check()` handles the system log Arc adds between the two token logs. See `docs/ARC.md`.
 - `examples/arc_testnet_payment.py` settles through Circle's Facilitator Service: a budget for two purchases, three attempts, then a check of the signed records against the chain.
 - `evidence/2026-12-22-arc-testnet/`: two settled payments of 0.01 test USDC and one refusal, checked offline. The seller is simulated.
 - The boundary refuses a payment whose currency differs from the signed budget. `x402:pay` now needs a policy with `"currency": "USDC"`, `max_per_action` and `max_total`. The older `max_*_eur` names still mean EUR.
+
+## 0.5.1 and 0.5.0 (2026-12-15)
+
+Evidence releases. The package stayed at 0.4.2.
+
+- 0.5.0: three x402 runs on Base Sepolia, each launched under AMD SEV-SNP. Two settled. Settlement of the third was withheld on purpose.
+- 0.5.1: a fourth run, bound to a challenge from an external developer.
 
 ## 0.4.2 (2026-12-14)
 

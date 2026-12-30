@@ -6,6 +6,8 @@ AuthorizationUsed(authorizer, nonce) emitted during the disputed period must mat
 to the resolver. Matching is on the EIP-3009 nonce: two authorizations in one period can share amount and
 payee, never a nonce.
 
+A transfer that left the payer any other way (plain transfer, Permit2) has no EIP-3009 receipt and is refused too.
+
 This source can only refuse. A clean result covers only the logs the node returned.
 It does not mean the set is complete: a signature that never settled, a payment on another chain or token,
 and what the seller delivered are all outside its view. Use it beside the attested log, not instead of it.
@@ -23,6 +25,7 @@ from __future__ import annotations
 import json
 import re
 import urllib.request
+from decimal import Decimal
 from typing import Any, Callable, Iterable
 
 from .canonical import canonical_json
@@ -87,6 +90,8 @@ def read_chain(rpc_url: str, chain_id: int, token: str, payer: str, from_block: 
             last = json.dumps(answer)[:200]
         raise LookupError(last)
 
+    if _quantity(call("eth_chainId", [])) != chain_id:
+        raise ValueError("node is on another chain")
     head = call("eth_getBlockByNumber", ["latest" if to_block is None else hex(to_block), False])
     start = call("eth_getBlockByNumber", [hex(from_block), False])
     to_block = _int(head["number"])
@@ -118,11 +123,14 @@ def read_chain(rpc_url: str, chain_id: int, token: str, payer: str, from_block: 
 
 # checking offline
 
-def receipt_payments(receipts: Iterable[dict[str, Any]], replies: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+def receipt_payments(receipts: Iterable[dict[str, Any]], replies: dict[str, dict[str, Any]],
+                     decimals: int = 6) -> tuple[list[dict[str, Any]], list[str]]:
     """The EIP-3009 authorizations behind the allowed x402:pay receipts.
 
     `replies` maps receipt_hash to the reply the boundary returned. A reply counts only if it hashes to the
-    receipt's result_hash, so the nonce read from it is the one the receipt committed to."""
+    receipt's result_hash, so the nonce read from it is the one the receipt committed to.
+
+    `decimals` are the token's own. Receipts state whole units, authorizations the smallest one. USDC has 6."""
     payments, problems = [], []
     for r in receipts:
         if r.get("kind") != "action" or r.get("decision") != "allowed" or r.get("intent", {}).get("tool") != "x402:pay":
@@ -149,11 +157,13 @@ def receipt_payments(receipts: Iterable[dict[str, Any]], replies: dict[str, dict
             recipient = _hex_field(auth["to"], 40)
             if _hex_field(params["to"], 40) != recipient:
                 raise ValueError("recipient mismatch")
+            if type(params["amount"]) not in (int, float) or Decimal(str(params["amount"])) * 10**decimals != value:
+                raise ValueError("amount mismatch")  # the receipt states whole units, the authorization the smallest one
             payments.append({"seq": r["seq"], "receipt_hash": r["receipt_hash"],
                              "nonce": _hex_field(auth["nonce"], 64),
                              "from": _hex_field(auth["from"], 40), "to": recipient, "value": value,
                              "network": params["network"], "asset": _hex_field(params["asset"], 40),
-                             "valid_before": auth.get("validBefore")})
+                             "valid_before": auth.get("validBefore"), "order": params.get("order")})
         except (ValueError, KeyError, TypeError):
             problems.append(f"receipt {r['seq']}: invalid authorization or payment context")
     return payments, problems
@@ -171,6 +181,14 @@ def _quantity(value):
     if isinstance(value, str) and re.fullmatch(r"0x[0-9a-fA-F]{1,64}", value):
         return int(value, 16)
     raise ValueError("invalid quantity")
+
+
+def _deadline(value):
+    if isinstance(value, str) and re.fullmatch(r"0|[1-9][0-9]{0,77}", value):
+        value = int(value)
+    if type(value) is not int or not 0 <= value < 2**256:
+        raise ValueError("invalid valid_before")
+    return value
 
 
 def _unique_logs(read):
@@ -239,6 +257,8 @@ def settlements(read: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
         live = _unique_logs(read)
     except (ValueError, KeyError, TypeError, AttributeError):
         return [], ["invalid or conflicting chain logs"]
+    if any(log.get("removed") is True for log in read["logs"]):
+        problems.append("the read holds logs the node marked as removed")  # eth_getLogs has no reason to return one
     nonces = set()
     transfers = {(log["transactionHash"].lower(), _int(log["logIndex"])): log for log in live if log["topics"][0] == TRANSFER}
     used = {(log["transactionHash"].lower(), _int(log["logIndex"])) for log in live if log["topics"][0] == AUTHORIZATION_USED}
@@ -258,10 +278,27 @@ def settlements(read: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
         if moved is None or _addr(moved["topics"][1]) != payer:
             problems.append(f"authorization {nonce} has no matching Transfer in {tx}")
             continue
-        found.append({"nonce": nonce, "tx": tx, "block": _int(log["blockNumber"]),
-                      "time": _int(log["blockTimestamp"]) if log.get("blockTimestamp") else None,
+        found.append({"nonce": nonce, "tx": tx, "index": _int(moved["logIndex"]), "block": _int(log["blockNumber"]),
+                      "time": _int(log["blockTimestamp"]) if log.get("blockTimestamp") is not None else None,
                       "to": _addr(moved["topics"][2]), "value": _quantity(moved["data"])})
     return found, problems
+
+
+def _outflows(read: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every transfer from the payer to someone else, whatever moved it: EIP-3009, Permit2 or a plain transfer."""
+    payer, out = _addr(read["payer"]), []
+    for log in _unique_logs(read):
+        if log["topics"][0] == TRANSFER and _addr(log["topics"][2]) != payer:
+            out.append({"tx": log["transactionHash"].lower(), "index": _int(log["logIndex"]), "to": _addr(log["topics"][2]),
+                        "value": _quantity(log["data"]),
+                        "time": _int(log["blockTimestamp"]) if log.get("blockTimestamp") is not None else None})
+    return out
+
+
+def _one_spelling(payments: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The same payments with their addresses in lower case. An address can also be written with capitals."""
+    lower = lambda v: v.lower() if isinstance(v, str) else v  # noqa: E731
+    return [{**p, "from": lower(p["from"]), "to": lower(p["to"]), "asset": lower(p.get("asset"))} for p in payments]
 
 
 def _check(payments: list[dict[str, Any]], read: dict[str, Any], payer: str, token: str, chain_id: int,
@@ -271,8 +308,12 @@ def _check(payments: list[dict[str, Any]], read: dict[str, Any], payer: str, tok
     Settlements whose block time is unknown are treated as inside the period, so a missing timestamp can
     only make the check stricter."""
     reasons = list(receipt_problems)
+    payments = _one_spelling(payments)
     if _addr(read["payer"]) != _addr(payer) or _addr(read["token"]) != _addr(token) or read["chain_id"] != chain_id:
-        reasons.append("chain read is for another payer, token or chain")
+        # what this read shows is not about the payer, so nothing in it may be held against them
+        return {"source": "onchain-eip3009", "result": REFUSED, "reasons": reasons + ["chain read is for another payer, token or chain"],
+                "matched": [], "unmatched_settlements": [], "receipts_not_settled_in_read": [],
+                "read": {"from_block": read["from_block"], "to_block": read["to_block"], "to_block_hash": read["to_block_hash"]}}
     if read["from_block_timestamp"] > period_start:
         reasons.append("chain read starts after the period start")
     if read["to_block_timestamp"] < period_end:
@@ -284,6 +325,12 @@ def _check(payments: list[dict[str, Any]], read: dict[str, Any], payer: str, tok
     settled, problems = settlements(read)
     reasons += problems
     in_period = [s for s in settled if s["time"] is None or period_start <= s["time"] <= period_end]
+
+    # Money can also leave by a plain transfer or by Permit2. No EIP-3009 receipt covers that.
+    paired = {(s["tx"], s["index"]) for s in settled}
+    other = [t for t in (_outflows(read) if not problems or settled else [])
+             if (t["tx"], t["index"]) not in paired and (t["time"] is None or period_start <= t["time"] <= period_end)]
+    reasons += [f"transfer of {t['value']} in tx {t['tx']} left the payer outside EIP-3009" for t in other]
 
     by_nonce: dict[str, dict[str, Any]] = {}
     for p in payments:
@@ -317,6 +364,7 @@ def _check(payments: list[dict[str, Any]], read: dict[str, Any], payer: str, tok
         "unmatched_settlements": unmatched,
         "receipts_not_settled_in_read": [] if reasons else [p["seq"] for p in payments if p["nonce"] not in seen],
         "read": {"from_block": read["from_block"], "to_block": read["to_block"], "to_block_hash": read["to_block_hash"]},
+        **({"other_transfers": other} if other else {}),  # only when there are some: published results keep their shape
     }
 
 
@@ -342,3 +390,71 @@ def check(payments: list[dict[str, Any]], read: dict[str, Any], payer: str, toke
 def combine(attested: str, onchain: dict[str, Any]) -> str:
     """period_budget result with both sources: the attested verdict stands only if the chain refuses nothing."""
     return attested if onchain["result"] == CLEAN else REFUSED
+
+
+EXCEEDED = "budget_exceeded"
+WITHIN = "within_budget_in_this_read"
+
+
+def judge_budget(payments: list[dict[str, Any]], reads: list[dict[str, Any]], payer: str, token: str, chain_id: int,
+                 period_start: int, period_end: int, cap: int, receipt_problems: Iterable[str] = ()) -> dict[str, Any]:
+    """Compare what left the account with a cap, in the token's smallest unit.
+
+    combine() refuses as soon as a payment is missing. On its own that lets a payer hide a breach by leaving one
+    receipt out. A gap can only add to a total, so it blocks `within`, never `exceeded`:
+    - `exceeded` needs only the transfers that every read shows, with a known block time inside the period;
+    - `within` needs a clean check() against every read, transfers without a block time counted against it, and room
+      left for signed authorizations that can still settle after the read;
+    - a read for another payer, token or chain, or with logs that contradict each other, supports neither.
+    What is wrong with the evidence is listed in `also`, whatever the result.
+
+    Every transfer out counts, EIP-3009 or not. Transfers back to the payer are not subtracted, and transfers from the
+    payer to itself are not counted as spent. The logs are what the nodes returned. They are not proved, so a node that
+    leaves one out can still turn `exceeded` into something weaker. balances.judge_spending() does not have that limit.
+    `urls` counts different addresses, not independent operators."""
+    out: dict[str, Any] = {"source": "onchain-eip3009", "result": REFUSED, "cap": None, "proven_spent": None,
+                           "transactions": [], "can_still_settle": None, "urls": 0, "also": []}
+    try:
+        if type(cap) is not int or cap < 0 or not isinstance(reads, list) or not reads:
+            raise ValueError("invalid cap or no read")
+        payments, receipt_problems = _one_spelling(payments), list(receipt_problems)
+        checks = [check(payments, r, payer, token, chain_id, period_start, period_end, receipt_problems) for r in reads]
+        also = list(dict.fromkeys(reason for c in checks for reason in c["reasons"]))
+        views, possible, waiting = [], 0, 0
+        for r, c in zip(reads, checks):
+            if not c["read"] or _addr(r["payer"]) != _addr(payer) or _addr(r["token"]) != _addr(token) or r["chain_id"] != chain_id:
+                raise ValueError("a read is invalid or for another payer, token or chain")
+            settled, problems = settlements(r)
+            if not settled and problems and problems[0] in ("invalid or conflicting chain logs", "repeated authorization in chain read"):
+                raise ValueError(problems[0])
+            left = _outflows(r)
+            dated = [t for t in left if t["time"] is not None and period_start <= t["time"] <= period_end]
+            views.append({(t["tx"], t["index"]): t for t in dated})
+            possible = max(possible, sum(t["value"] for t in dated + [t for t in left if t["time"] is None]))
+            nonces = {s["nonce"] for s in settled}
+            waiting = max(waiting, sum(p["value"] for p in payments if p["nonce"] not in nonces and p["to"] != _addr(payer)
+                                       and _open_at(p.get("valid_before"), r["to_block_timestamp"])))
+        shared = [t for k, t in views[0].items() if all(v.get(k) == t for v in views)]
+        if any(len(v) != len(shared) for v in views):
+            also.append("the reads disagree on at least one transfer")
+        total = sum(t["value"] for t in shared)
+        out.update(cap=cap, proven_spent=total, transactions=[t["tx"] for t in shared], can_still_settle=waiting, also=also,
+                   urls=len({r.get("rpc") for r in reads}))
+        if total > cap:
+            out["result"] = EXCEEDED
+        elif possible > cap:
+            also.append("transfers without a block time would pass the cap if they fall in the period")
+        elif possible + waiting > cap:
+            also.append("signed authorizations that can still settle would pass the cap")
+        elif not also and all(c["result"] == CLEAN for c in checks):
+            out["result"] = WITHIN
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
+        out["also"] = [str(exc) or "invalid input"]
+    return out
+
+
+def _open_at(valid_before: Any, timestamp: int) -> bool:
+    try:
+        return _deadline(valid_before) > timestamp
+    except ValueError:
+        return True  # an unreadable deadline is treated as still open

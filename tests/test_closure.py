@@ -43,7 +43,7 @@ class Node:
 
 
 def event(kind, block=450, nonce=NONCE, tx="ab"):
-    return {"address": TOKEN, "topics": [kind, TOPIC, nonce], "data": "0x", "blockNumber": hex(block), "blockHash": "0x" + "0d" * 32,
+    return {"address": TOKEN, "topics": [kind, TOPIC, nonce], "data": "0x", "blockNumber": hex(block), "blockHash": "0x" + ("aa" if block == 500 else "0d") * 32,
             "transactionHash": "0x" + tx * 32, "logIndex": "0x1", "removed": False}
 
 
@@ -200,3 +200,14 @@ def test_reading_stops_at_the_page_that_explains_the_state():
     dropped = {**event(AUTHORIZATION_USED, block=50), "removed": True}
     assert run(Counting(DEADLINE + 5, YES, [dropped, event(AUTHORIZATION_CANCELED, block=250)]), page_size=100)["result"] == CANCELLED
     assert pages == [1, 101, 201]
+
+
+def test_an_event_must_be_in_the_block_it_names():
+    for block, marker in ((500, "0d"), (450, "aa"), (450, None)):
+        odd = {**event(AUTHORIZATION_USED, block=block), "blockHash": marker and "0x" + marker * 32}
+        assert run(Node(DEADLINE, YES, [odd]))["result"] == REFUSED
+
+
+def test_a_deadline_is_a_plain_decimal_number():
+    for bad in ("00", "007", " 1", "+1", "1e3", "", "0x10", True, -1, 1.0, "1" * 79, None):
+        assert close({**AUTH, "valid_before": bad}, read_authorization("test", CHAIN, TOKEN, PAYER, NONCE, post=Node(DEADLINE)))["result"] == REFUSED

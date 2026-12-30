@@ -141,3 +141,20 @@ def test_end_to_end_over_stdio_with_a_real_mcp_client(tmp_path: Path) -> None:
     assert bad["decision"] == "denied"
     lines = (home / "state" / "chain.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2
+
+
+def test_serve_before_init_says_what_to_run(tmp_path):
+    from runtime_witness.mcp_server import main
+
+    with pytest.raises(SystemExit, match="runtime-witness-mcp init"):
+        main(["serve", "--home", str(tmp_path / "home"), "--payments", "x402"])
+    assert not (tmp_path / "home").exists()
+
+
+def test_x402_without_its_packages_says_what_to_install(tmp_path, monkeypatch):
+    from runtime_witness.mcp_server import main
+
+    init_home(tmp_path)
+    monkeypatch.setitem(sys.modules, "eth_account", None)
+    with pytest.raises(SystemExit, match="mcp,x402"):
+        main(["serve", "--home", str(tmp_path), "--payments", "x402"])

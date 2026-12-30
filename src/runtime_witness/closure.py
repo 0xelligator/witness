@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from .onchain import AUTHORIZATION_USED, REFUSED, _hex_field, _int, _quantity, _rpc_post, _topic_addr
+from .onchain import AUTHORIZATION_USED, REFUSED, _deadline, _hex_field, _int, _quantity, _rpc_post, _topic_addr
 
 AUTHORIZATION_CANCELED = "0x1cdd46ff242716cdaa72d159d339a485b3438398348d68f09d7c8c0a59353d81"
 AUTHORIZATION_STATE = "0xe94a0102"  # authorizationState(address,bytes32)
@@ -105,6 +105,8 @@ def _event(record: dict[str, Any]) -> tuple[str, str]:
         if (_hex_field(log["address"], 40) != record["token"] or owner != _topic_addr(record["payer"])
                 or nonce != record["nonce"] or _quantity(log["blockNumber"]) > record["block"]["number"]):
             raise ValueError("event is for another authorization or block range")
+        if (_hex_field(log["blockHash"], 64) == record["block"]["hash"].lower()) != (_quantity(log["blockNumber"]) == record["block"]["number"]):
+            raise ValueError("event is not in the block it names")
         if kind not in (AUTHORIZATION_USED, AUTHORIZATION_CANCELED):
             raise ValueError("unexpected event")
         seen.add((USED if kind == AUTHORIZATION_USED else CANCELLED, _hex_field(log["transactionHash"], 64)))
@@ -119,13 +121,11 @@ def close(payment: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
     The deadline decides between `open` and `expired_unused`, so it has to be the signed one. receipt_payments()
     takes it from the reply the receipt committed to. A deadline typed in by hand proves nothing.
     Only `expired_unused` and `cancelled` support releasing the commitment. `open` can still settle."""
-    out: dict[str, Any] = {"source": "onchain-eip3009-state", "result": REFUSED, "reason": None, "tx": None, "block": None,
+    out: dict[str, Any] = {"source": "onchain-eip3009-state", "method": "eip3009",
+                           "comparison": "block.timestamp >= valid_before", "result": REFUSED, "reason": None, "tx": None, "block": None,
                            "receipt_hash": None, "valid_before": None}
     try:
-        deadline = payment["valid_before"]
-        deadline = int(deadline) if isinstance(deadline, str) and deadline.isascii() and deadline.isdigit() else deadline
-        if type(deadline) is not int or not 0 <= deadline < 2**256:
-            raise ValueError("invalid valid_before")
+        deadline = _deadline(payment["valid_before"])
         if (record["payer"] != _hex_field(payment["from"], 40) or record["nonce"] != _hex_field(payment["nonce"], 64)
                 or record["token"] != _hex_field(payment["asset"], 40)
                 or type(record["chain_id"]) is not int or payment["network"] != f"eip155:{record['chain_id']}"):
