@@ -1,0 +1,38 @@
+[
+  {
+    "version": "rwe-1",
+    "agent_id": "shopping-agent",
+    "created_by": "user",
+    "purpose": "Weekly map report",
+    "parent_authority_ref": null,
+    "delegation_depth": 0,
+    "valid_from": "2026-12-30T13:42:28.635583+00:00",
+    "valid_until": "2027-01-06T13:43:28.635583+00:00",
+    "scopes": [
+      {
+        "tool": "x402:pay",
+        "constraints": {
+          "networks": [
+            "eip155:31337"
+          ],
+          "assets": [
+            "0x95bd8d42f30351685e96c62eddc0d0613bf9a87a"
+          ],
+          "payer": "0x5bfd60ec7290dc410c46d9b5b5443a0e7fb995ed",
+          "purchases": {
+            "map tile": 2,
+            "weekly report": 1
+          }
+        }
+      }
+    ],
+    "budget": {
+      "currency": "USDC",
+      "max_per_action": 0.05,
+      "max_total": 0.1
+    },
+    "revocation_endpoint": null,
+    "authority_ref": "sha256:627c04199867f253a8e09ca7e45ca23a5ac352133727aaf4841c58162f9ebe12",
+    "signature": "ed25519:wIFRz7AzOJSfvuZOmlQdvMOzt6/ei7XU/w/7+cb2M53Bw0I0Kr7FdIEdf2tYok4phhZ5H8UnIJZv6aEQCM9GBA=="
+  }
+]

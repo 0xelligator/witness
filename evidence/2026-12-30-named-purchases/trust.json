@@ -1,0 +1,9 @@
+{
+ "account": "0x5bfd60ec7290dc410c46d9b5b5443a0e7fb995ed",
+ "token": "0x95bd8d42f30351685e96c62eddc0d0613bf9a87a",
+ "chain_id": 31337,
+ "first": 11,
+ "last": 17,
+ "last_hash": "0x755374c58887c4aba4c92146a2bbf311d1249cd9d78f4dee18afdd0e8079f4c5",
+ "user_key": "0xc0bba2dec65d2473e4b97fb8c6fe0fd2e2bd3de92f4368045d1f4cd7c500c446"
+}
