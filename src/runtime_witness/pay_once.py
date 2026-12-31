@@ -48,6 +48,10 @@ _AUTHORIZATION_CANCELED = "0x1cdd46ff242716cdaa72d159d339a485b3438398348d68f09d7
 _DOMAIN_CALL = "0x3644e515"  # DOMAIN_SEPARATOR()
 _TRANSFER_TYPE = bytes.fromhex("7c7c6cdb67a18743f49ec6fa9b35f50d52ed05cbed4cc592e13b44501c1a2267")  # keccak of TransferWithAuthorization(...)
 _STATE_CALL = "0xe94a0102"  # authorizationState(address,bytes32)
+# The name and version of USDC's signing domain, read on each chain on 31 December 2026. A node is not asked for what it could lie about.
+_DOMAINS = {(8453, "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"): ("USD Coin", "2"),
+            (84532, "0x036cbd53842c5426634e7929541ec2318f3dcf7e"): ("USDC", "2"),
+            (5042002, "0x3600000000000000000000000000000000000000"): ("USDC", "2")}
 _BY_VRS = bytes.fromhex("e3ee160e")  # transferWithAuthorization(address,address,uint256,uint256,uint256,bytes32,uint8,bytes32,bytes32)
 _BY_BYTES = bytes.fromhex("cf092995")  # the same, with one bytes signature
 
@@ -191,7 +195,8 @@ class TokenReader:
             return CANCELLED, None
         try:
             tx = self._call("eth_getTransactionByHash", [log["transactionHash"]])
-            domain = bytes.fromhex(_hex_field(self._call("eth_call", [{"to": self.token, "data": _DOMAIN_CALL}, "latest"]), 64)[2:])
+            domain = signing_domain(self.chain_id, self.token) \
+                or bytes.fromhex(_hex_field(self._call("eth_call", [{"to": self.token, "data": _DOMAIN_CALL}, "latest"]), 64)[2:])
             # Whoever submitted the transaction chose its input, so a copy of our payment in it counts only if we signed it.
             return SETTLED, next((p for p in payments_in(bytes.fromhex(tx["input"][2:]), payer, number) if _signed(p, payer, domain)), None)
         except Exception:
@@ -207,6 +212,15 @@ class TokenReader:
                     return log
             top = low - 1
         return None
+
+
+def signing_domain(chain_id: int, token: str) -> bytes | None:
+    """The EIP-712 domain separator of a USDC contract this module knows, computed here."""
+    known = _DOMAINS.get((chain_id, token))
+    if known is None:
+        return None
+    kind = keccak256(b"EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)")
+    return keccak256(kind + b"".join(keccak256(t.encode()) for t in known) + chain_id.to_bytes(32, "big") + bytes(12) + bytes.fromhex(token[2:]))
 
 
 def _signed(payment: dict[str, Any], payer: str, domain: bytes) -> bool:

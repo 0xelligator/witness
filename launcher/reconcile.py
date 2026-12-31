@@ -120,7 +120,7 @@ def payment_handler(chain: SimChain, wallet_key: Ed25519PrivateKey, merchants: d
         quote = m.price(params["resource"])
         if quote["amount"] != params["amount"]:
             raise ValueError("price changed since the request")
-        last = json.loads(Path(ledger_path).read_text().splitlines()[-1])  # the prepare receipt just signed
+        last = json.loads(Path(ledger_path).read_text(encoding="utf-8").rstrip("\n").split("\n")[-1])  # the prepare receipt just signed
         tx = chain.transfer(wallet_key, m.addr, params["amount"], params["ref"])
         if crash_after_pay:
             raise SystemExit("crash between transfer and execute receipt")
@@ -132,7 +132,7 @@ def payment_handler(chain: SimChain, wallet_key: Ed25519PrivateKey, merchants: d
 def reconcile(chain: SimChain, wallet: str, chain_jsonl: str | Path) -> dict[str, Any]:
     """Auditor view. Inputs: the public chain and the receipt chain (already verified with verify_bundle).
     Matches wallet transfers to payment receipts by reference (memo = intent.params.ref)."""
-    receipts = [json.loads(l) for l in Path(chain_jsonl).read_text().splitlines() if l]
+    receipts = [json.loads(l) for l in Path(chain_jsonl).read_text(encoding="utf-8").split("\n") if l]
     pays = [r for r in receipts if r.get("kind") == "action" and r.get("intent", {}).get("tool") == "payment:transfer"]
     by_ref: dict[str, dict[str, list]] = {}
     for r in pays:

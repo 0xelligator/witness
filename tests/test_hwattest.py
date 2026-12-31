@@ -34,7 +34,8 @@ def test_valid_evidence_is_launch_attested(auth, tmp_path):
     ({"boundary_key_fingerprint": "sha256:bb"}, "binding_mismatch"),
     ({"ledger_id": "L2"}, "binding_mismatch"),
     ({"expected_measurement_hex": bytes(48).hex()}, "unexpected_launch_measurement"),
-    ({"min_reported_tcb": 8}, "tcb_below_minimum"),
+    ({"min_reported_tcb": 0x1F << 48 | 8}, "tcb_below_minimum"),
+    ({"min_reported_tcb": 0x1E << 48 | 8}, "tcb_below_minimum"),
     ({"pinned_root_sha256": "0" * 64}, "root_not_pinned"),
 ])
 def test_verifier_side_mismatches(auth, tmp_path, override, reason):
@@ -103,11 +104,6 @@ def test_ledger_head_bound_in_schema_3(auth, tmp_path):
     assert "binding_mismatch" in check(auth, tmp_path / "d", raw, wallet="w:abc")["reasons"]
 
 
-def _with_cpuid(raw: bytes, fam: int, mod: int) -> bytes:
-    b = bytearray(raw); b[0x188] = fam; b[0x189] = mod
-    return bytes(b)
-
-
 @pytest.mark.parametrize("fam,mod,snp,policy,status,refused", [
     (0x19, 0xA0, 0x17, "amd-advisory", "below_advisory_minimum", True),
     (0x19, 0xA0, 0x1D, "amd-advisory", "below_advisory_minimum", True),
@@ -116,17 +112,21 @@ def _with_cpuid(raw: bytes, fam: int, mod: int) -> bytes:
     (0x19, 0x01, 0x1E, "amd-advisory", "below_advisory_minimum", True),
     (0x19, 0x01, 0x1F, "amd-advisory", "meets_advisory_minimum", False),
     (0x19, 0xA0, 0x17, None, "below_advisory_minimum", False),
-    (0x1A, 0x02, 0x01, "amd-advisory", "not_checked_unknown_chip", False),
+    (0x1A, 0x02, 0x01, "amd-advisory", "not_checked_unknown_chip", True),
+    (0x1A, 0x02, 0xFF, "amd-advisory", "not_checked_unknown_chip", True),
+    (0x19, 0x90, 0xFF, "amd-advisory", "not_checked_unknown_chip", True),
+    (0x1A, 0x02, 0x01, None, "not_checked_unknown_chip", False),
 ])
 def test_firmware_level_against_amd_advisory(auth, tmp_path, fam, mod, snp, policy, status, refused):
     import struct
     from runtime_witness.hwattest import verify_report
     tcb = struct.unpack("<Q", bytes([9, 0, 0, 0, 0, 0, snp, 0x15]))[0]
-    raw = _with_cpuid(auth.report(binding_bytes(**B), MEAS, tcb=tcb), fam, mod)
+    raw = auth.report(binding_bytes(**B), MEAS, tcb=tcb, chip=(fam, mod))
     root = root_fingerprint(auth.root.public_bytes(serialization.Encoding.PEM))
     v = verify_report(auth.write(tmp_path, raw), root, MEAS.hex(), **B, tcb_policy=policy)
     assert v["firmware"]["status"] == status and v["firmware"]["reported_tcb"]["snp"] == snp
-    assert ("tcb_below_amd_advisory" in v["reasons"]) == refused
+    why = "tcb_below_amd_advisory" if status == "below_advisory_minimum" else "tcb_cannot_be_checked"
+    assert v["reasons"] == ([why] if refused else [])
 
 
 def test_unknown_tcb_policy_is_refused(auth, tmp_path):

@@ -211,7 +211,7 @@ def main():
     fpr = key_fingerprint(key.public_key())
     ledger_id = json.loads((out / "manifest.json").read_text())["ledger_id"]
     policy_sha = hashlib.sha256(policy).hexdigest()
-    lines = [l for l in (out / "chain.jsonl").read_text().splitlines() if l]
+    lines = [l for l in (out / "chain.jsonl").read_text(encoding="utf-8").split("\n") if l]
     head, count = json.loads(lines[-1])["receipt_hash"], len(lines)
     inblob = binding_bytes(challenge, fpr, ledger_id, policy_sha, wallet, head, count)
     hw = {"status": "no_tsm_provider"}

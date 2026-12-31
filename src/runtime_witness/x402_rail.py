@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import stat
 import time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -31,10 +32,12 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .boundary import ActionNotExecuted
+from .onchain import read_reply
 from .pay_once import CANCELLED, OPEN, SETTLED, USED, Journal, TokenReader, check_payment, check_purchases, payment_number
 
 _BAD_URL = re.compile(r"[\\\s\x00-\x1f\x7f]")
 _ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
+LONGEST = 3600  # seconds a signed payment may stay valid, whatever the seller asks for
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 TOOL = "x402:pay"
 CURRENCY = "USDC"
@@ -132,6 +135,8 @@ def load_or_create_wallet(path: Path) -> Any:
     from eth_account import Account
 
     if path.exists():
+        if os.name == "posix" and stat.S_IMODE(path.stat().st_mode) & 0o077:
+            raise ValueError(f"{path} is readable by other users; chmod 600 it")
         return Account.from_key(path.read_text(encoding="utf-8").strip())
     acct = Account.create()
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -159,6 +164,7 @@ class X402Rail:
 
             session = requests.Session()
             session.max_redirects = 0
+            session.stream = True  # so that _get() decides how much is read
         self.session = session
         self.timeout = timeout
         self.address = account.address
@@ -169,10 +175,24 @@ class X402Rail:
         self.http = x402HTTPClientSync(client)
 
     def _get(self, url: str, headers: dict[str, str] | None = None) -> Any:
-        return self.session.get(url, headers=headers or {}, timeout=self.timeout, allow_redirects=False)
+        reply = self.session.get(url, headers=headers or {}, timeout=self.timeout, allow_redirects=False)
+        if getattr(reply, "_content_consumed", True) is False:  # a requests reply that is still on its way
+            try:
+                reply._content = read_reply(lambda: reply.raw.read1(65536, decode_content=True))
+                reply._content_consumed = True
+            except OSError:
+                raise
+            except Exception as exc:  # urllib3's own errors are not OSErrors, and a cut reply after a payment must be one
+                raise ConnectionError(f"the reply was cut: {type(exc).__name__}") from exc
+            finally:
+                reply.close()
+        return reply
 
-    def _offer(self, first: Any, params: dict[str, Any]) -> Any:
-        """The seller's live offer, narrowed to what was authorized. Raises before anything is signed when it differs."""
+    def _offer(self, first: Any, params: dict[str, Any], paid: bool = False) -> Any:
+        """The seller's live offer, narrowed to what was authorized. Raises before anything is signed when it differs.
+
+        `paid`: these exact terms were settled already. The price may have moved since, and the offer is put back to what
+        was paid. Nothing is signed for it. The payee, the token and the network still have to be the same."""
         from x402.schemas import PaymentRequired
 
         try:
@@ -183,13 +203,16 @@ class X402Rail:
         match = [r for r in required.accepts
                  if r.scheme == "exact" and r.network == params["network"]
                  and r.pay_to.lower() == params["to"].lower() and r.asset.lower() == params["asset"].lower()
-                 and r.amount == want_amount]
+                 and (paid or r.amount == want_amount)]
         if not match:
             offered = [{"network": r.network, "pay_to": r.pay_to, "asset": r.asset, "amount": r.amount}
                        for r in required.accepts]
             raise OfferMismatch(f"live offer differs from the authorized payment: {offered}")
+        chosen = next((r for r in match if r.amount == want_amount), None)
+        if chosen is None:  # back to what was paid. Whatever else the new offer says was never agreed to, so only the token's name stays
+            chosen = match[0].model_copy(update={"amount": want_amount, "extra": {k: v for k, v in (match[0].extra or {}).items() if k in ("name", "version")}})
         return PaymentRequired(x402_version=required.x402_version, resource=required.resource,
-                               accepts=[match[0]], extensions=required.extensions)
+                               accepts=[chosen], extensions=required.extensions)
 
     def _reply(self, second: Any, requirement: dict[str, Any], payment: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -217,7 +240,10 @@ class X402Rail:
             if first.status_code != 402:
                 raise ActionNotExecuted(f"the seller asked for no payment (HTTP {first.status_code}), nothing was signed")
             offer = self._offer(first, params)
-            payload = self.http.create_payment_payload(offer)
+            asked = offer.accepts[0]
+            brief = asked.model_copy(update={"max_timeout_seconds": min(asked.max_timeout_seconds or LONGEST, LONGEST)})
+            payload = self.http.create_payment_payload(offer.model_copy(update={"accepts": [brief]}))
+            payload = payload.model_copy(update={"accepted": asked})  # the seller finds its own offer again
             header = self.http.encode_payment_signature_header(payload)
         except ActionNotExecuted:
             raise
@@ -241,7 +267,8 @@ class X402Rail:
         not_settled             no goods, and the money has not left so far
         used_or_cancelled       no goods, and the number is used up: paid or withdrawn, the node does not show which
         unknown                 no goods, and no node says anything
-        already_paid            paid earlier on other terms, or the signed payment cannot be found again
+        already_paid            paid earlier on other terms, or the signed payment cannot be found again. When `earlier` is
+                                there, asking again for that payee and that amount claims the goods and pays nothing
         cancelled               the wallet's key withdrew this number, nothing can be bought with it any more
         free                    the seller asked for nothing, and no payment of ours can settle any more
 
@@ -332,7 +359,9 @@ class X402Rail:
                     if first.status_code != 402:
                         problem = f"HTTP {first.status_code}"
                         continue
-                    offer = self._offer(first, params).model_dump(by_alias=True, mode="json")
+                    offer = self._offer(first, params, paid=state == SETTLED and payment is not None).model_dump(by_alias=True, mode="json")
+                    if payment is not None:  # _sign() writes the payee as the offer does, so the text is the same as the first time
+                        payment = {**payment, "authorization": {**payment["authorization"], "to": offer["accepts"][0]["payTo"]}}
                 if payment is None:
                     payment = self._sign(offer["accepts"][0], number)
                     if self.journal:  # only what was signed here: a node's word never replaces it
@@ -378,7 +407,7 @@ class X402Rail:
             raise OfferMismatch("the seller does not name the token to sign for")
         now = int(time.time())
         a = {"from": self.address, "to": req["payTo"], "value": req["amount"], "validAfter": "0",
-             "validBefore": str(now + min(max(int(req.get("maxTimeoutSeconds") or 60), 30), 3600)), "nonce": number}
+             "validBefore": str(now + min(max(int(req.get("maxTimeoutSeconds") or 60), 30), LONGEST)), "nonce": number}
         kinds = [("from", "address"), ("to", "address"), ("value", "uint256"), ("validAfter", "uint256"), ("validBefore", "uint256"), ("nonce", "bytes32")]
         signed = self.account.sign_typed_data(
             {"name": extra.get("name"), "version": extra.get("version"), "chainId": int(req["network"].split(":")[1]), "verifyingContract": req["asset"]},

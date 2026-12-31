@@ -23,7 +23,7 @@ if ev["hw"].get("status") != "report" or certs == "-":
 else:
     c = Path(certs); c.mkdir(exist_ok=True)
     (c / "report.bin").write_bytes(base64.b64decode(ev["hw"]["report_b64"]))
-    rec_lines = [l for l in (d / "chain.jsonl").read_text().splitlines() if l]
+    rec_lines = [l for l in (d / "chain.jsonl").read_text(encoding="utf-8").split("\n") if l]
     head = json.loads(rec_lines[-1])["receipt_hash"] if rec_lines else None
     out["launch"] = verify_report(c, root_fp, expected, challenge, ev["boundary_key"], ev["ledger_id"],
                                   ev["policy_sha256"], wallet=ev["wallet"], ledger_head=head, receipt_count=len(rec_lines),
@@ -58,7 +58,7 @@ cv = C(); cv.txs = valid
 money = reconcile(cv, ev["wallet"], d / "chain.jsonl")
 # Deadlines: an authorization counts only if its hash is the one its execute receipt signed.
 from runtime_witness.verifier import canonical_json, sha256_prefixed
-receipts = [json.loads(l) for l in (d / "chain.jsonl").read_text().splitlines() if l]
+receipts = [json.loads(l) for l in (d / "chain.jsonl").read_text(encoding="utf-8").split("\n") if l]
 signed_results = {r["intent"]["params"].get("ref"): r["result_hash"] for r in receipts
                   if r.get("phase") == "execute" and r.get("intent", {}).get("tool") == "payment:transfer"}
 deadline = {}

@@ -10,9 +10,9 @@ measurement only says which image was launched; trusting that image is a separat
 
 Firmware. A genuine report can come from a platform whose SEV firmware predates AMD's fixes. By default
 the reported TCB is compared with the minimum SNP firmware level that AMD's SEV bulletins (latest:
-AMD-SB-3059, 2026) set for that chip family, and a lower level is refused. Chips this table does not know are reported as not
-checked, not refused. Physical or boot-firmware attacks on the host (for example BadRAM, CVE-2024-21944) are outside
-what a report can rule out once they succeed."""
+AMD-SB-3059, 2026) set for that chip family, and a lower level is refused. So is a report whose chip this table does not know
+(Zen 5 for now), or that is too old to name its chip: nothing says if its firmware is safe. Physical or
+boot-firmware attacks on the host (for example BadRAM, CVE-2024-21944) are outside what a report can rule out once they succeed."""
 
 from __future__ import annotations
 
@@ -109,7 +109,7 @@ def verify_report(evidence_dir: str | Path, pinned_root_sha256: str, expected_me
                   ledger_head: str | None = None, receipt_count: int | None = None,
                   tcb_policy: str | None = "amd-advisory") -> dict[str, Any]:
     """evidence_dir holds report.bin, root.pem, intermediate.pem, leaf.pem. Returns reasons, never raises.
-    tcb_policy="amd-advisory" refuses firmware below AMD's published minimum; None skips that check and
+    tcb_policy="amd-advisory" refuses firmware below AMD's published minimum, or that cannot be compared with it; None skips that check and
     only reports the firmware level (use it to replay evidence recorded before the advisory)."""
     d = Path(evidence_dir)
     reasons: list[str] = []
@@ -148,11 +148,13 @@ def verify_report(evidence_dir: str | Path, pinned_root_sha256: str, expected_me
         reasons.append("debug_policy_enabled")
     if rep["signer"] not in SIGNER_NAMES:
         reasons.append("unknown_signing_key_type")
-    if rep["reported_tcb"] < min_reported_tcb:
+    if any(got < least for got, least in zip(rep["reported_tcb"].to_bytes(8, "little"), min_reported_tcb.to_bytes(8, "little"))):  # part by part
         reasons.append("tcb_below_minimum")
     fw = firmware_status(rep)
     if tcb_policy == "amd-advisory" and fw["status"] == "below_advisory_minimum":
         reasons.append("tcb_below_amd_advisory")
+    elif tcb_policy == "amd-advisory" and fw["status"] != "meets_advisory_minimum":
+        reasons.append("tcb_cannot_be_checked")  # a report too old to name its chip, or a chip AMD_MIN_SNP does not list
     elif tcb_policy not in (None, "amd-advisory"):
         reasons.append("unknown_tcb_policy")
     if rep["measurement"].hex() != expected_measurement_hex.lower():

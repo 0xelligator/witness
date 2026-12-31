@@ -25,3 +25,5 @@ Only the latest release gets fixes until 1.0.
 ## Past audits
 
 Before the first release the code went through three rounds of review, 23 findings in total. 22 are fixed and covered by regression tests (`test_sec_*`, `test_r2_*`, `test_r3_*`). The open one is documented under Limits in the README: an allowed command that can create symlinks lets an agent block bash calls until an operator removes the link.
+
+Before 0.5.4 we audited the code again, ourselves: 13 findings, one of them high. 12 are fixed and listed in the changelog. The open one is informational: the versions of our dependencies are not pinned by hash. No one outside the project has audited WITNESS.

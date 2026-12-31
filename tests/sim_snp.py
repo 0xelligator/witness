@@ -30,11 +30,13 @@ class Authority:
         self.inter = _cert(f"{tag}-ASK-not-AMD", self.ask.public_key(), f"{tag}-ARK-not-AMD", self.ark, True)
         self.leaf = _cert(f"{tag}-VCEK-not-AMD", self.vcek.public_key(), f"{tag}-ASK-not-AMD", self.ask, False)
 
-    def report(self, report_data: bytes, measurement: bytes, policy=0x30000, version=3, signer=0, tcb=7, vmpl=0):
+    def report(self, report_data: bytes, measurement: bytes, policy=0x30000, version=3, signer=0, tcb=0x1F << 48 | 7, vmpl=0, chip=(0x19, 0x01)):
         raw = bytearray(REPORT_SIZE)
         struct.pack_into("<I", raw, 0x00, version); struct.pack_into("<Q", raw, 0x08, policy)
         struct.pack_into("<I", raw, 0x30, vmpl); struct.pack_into("<I", raw, 0x34, 1); struct.pack_into("<I", raw, 0x48, signer << 2)
         raw[0x50:0x90] = report_data; raw[0x90:0xC0] = measurement; struct.pack_into("<Q", raw, 0x180, tcb)
+        if version >= 3:
+            raw[0x188:0x18A] = bytes(chip)  # family and model: a Milan by default
         r, s = decode_dss_signature(self.vcek.sign(bytes(raw[:SIGNATURE_OFFSET]), ec.ECDSA(hashes.SHA384())))
         raw[SIGNATURE_OFFSET:SIGNATURE_OFFSET + 0x48] = r.to_bytes(0x48, "little")
         raw[SIGNATURE_OFFSET + 0x48:SIGNATURE_OFFSET + 0x90] = s.to_bytes(0x48, "little")

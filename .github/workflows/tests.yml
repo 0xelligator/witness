@@ -26,8 +26,9 @@ jobs:
         run: |
           FP=$(cat examples/KEY_FINGERPRINT)
           python verify.py examples/bundle/ --expect-key "$FP"
-          ! python verify.py examples/bundle-tampered/ --expect-key "$FP"
-          ! python verify.py examples/bundle-forged/ --expect-key "$FP"
+          for bad in tampered forged; do
+            if python verify.py "examples/bundle-$bad/" --expect-key "$FP"; then echo "bundle-$bad was accepted"; exit 1; fi
+          done
       - name: verify the hardware evidence of 2026-12-12 offline
         run: python evidence/2026-12-12-amd-sev-snp/check.py
       - name: full-verdict checks on the emulated launch

@@ -31,6 +31,25 @@ class EnvelopeError(ValueError):
     """An envelope or envelope chain failed verification."""
 
 
+# What these tools compare with `in`. On a text, `in` also finds parts of it: "eip155:84532" would allow "eip155:8453".
+_LISTS = {"bash": ("allowed_commands",), "http_request": ("allowed_hosts", "methods"), "payment:transfer": ("allowed_destinations",),
+          "x402:pay": ("allowed_destinations", "allowed_hosts", "networks", "assets")}
+
+
+def _check_lists(scopes: Any) -> None:
+    """Refuse a limit written as a text where a list is meant, before it is signed and again when it is loaded."""
+    if not isinstance(scopes, (list, tuple)):
+        raise ValueError("scopes must be a list")
+    for scope in scopes:
+        if not isinstance(scope, dict) or not isinstance(scope.get("constraints", {}), dict):
+            raise ValueError("a scope and its constraints must be objects")
+        tool, constraints = scope.get("tool"), scope.get("constraints", {})
+        for key in _LISTS.get(tool, ()) if isinstance(tool, str) else ():
+            value = constraints.get(key, [])
+            if not isinstance(value, (list, tuple)) or not all(isinstance(v, str) and v for v in value):
+                raise ValueError(f"{key} of {tool!r} must be a list of texts, such as [\"...\"], got {value!r}")
+
+
 def _check_amount(name: str, value: Any) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
         raise ValueError(f"{name} must be a finite number >= 0, got {value!r}")
@@ -71,6 +90,7 @@ class AuthorityEnvelope:
     ) -> "AuthorityEnvelope":
         _check_amount("max_per_action", max_per_action)
         _check_amount("max_total", max_total)
+        _check_lists(scopes)
         if currency is None:
             currency = parent.budget.get("currency", "EUR") if parent is not None else "EUR"
         if not isinstance(currency, str) or not currency:
@@ -157,6 +177,10 @@ class AuthorityEnvelope:
                 raise EnvelopeError(f"unsupported envelope version {env.version!r}")
             if not env.verify_signature(issuer_key):
                 raise EnvelopeError(f"bad signature or authority_ref at depth {depth}")
+            try:
+                _check_lists(env.scopes)
+            except ValueError as exc:
+                raise EnvelopeError(f"at depth {depth}: {exc}") from exc
             if env.delegation_depth != depth:
                 raise EnvelopeError(f"delegation_depth {env.delegation_depth} at position {depth}")
             if depth == 0:

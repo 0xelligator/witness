@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from .onchain import AUTHORIZATION_USED, REFUSED, _deadline, _hex_field, _int, _quantity, _rpc_post, _topic_addr
+from .onchain import AUTHORIZATION_USED, REFUSED, _deadline, _hex_field, _int, _quantity, _hidden, _kind, _rpc_post, _topic_addr, node_address
 
 AUTHORIZATION_CANCELED = "0x1cdd46ff242716cdaa72d159d339a485b3438398348d68f09d7c8c0a59353d81"
 AUTHORIZATION_STATE = "0xe94a0102"  # authorizationState(address,bytes32)
@@ -46,7 +46,7 @@ def read_authorization(rpc_url: str, chain_id: int, token: str, payer: str, nonc
     page that carries an event, because the token sets the state only once."""
     token, payer, nonce = _hex_field(token, 40), _hex_field(payer, 40), _hex_field(nonce, 64)
     post = post or _rpc_post(rpc_url)
-    record: dict[str, Any] = {"rpc": rpc_url, "chain_id": chain_id, "token": token, "payer": payer, "nonce": nonce,
+    record: dict[str, Any] = {"rpc": node_address(rpc_url), "chain_id": chain_id, "token": token, "payer": payer, "nonce": nonce,
                               "finality": "finalized", "block": None, "state": None, "events": None, "errors": []}
 
     def call(method: str, params: list[Any]) -> Any:
@@ -55,11 +55,11 @@ def read_authorization(rpc_url: str, chain_id: int, token: str, payer: str, nonc
             try:
                 answer = post(method, params)
             except Exception as exc:  # network trouble is recorded, not raised
-                last = repr(exc)
+                last = _kind(exc)
                 continue
             if isinstance(answer, dict) and answer.get("result") is not None and not answer.get("error"):
                 return answer["result"]
-            last = str(answer)[:200]
+            last = _hidden(str(answer), rpc_url)[:200]
         raise LookupError(f"{method}: {last}")
 
     def block(tag: str) -> dict[str, Any]:

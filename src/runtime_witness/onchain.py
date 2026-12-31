@@ -24,9 +24,11 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import urllib.request
 from decimal import Decimal
 from typing import Any, Callable, Iterable
+from urllib.parse import urlsplit
 
 from .canonical import canonical_json
 from .verifier import sha256_prefixed
@@ -40,6 +42,9 @@ SYSTEM_LOG_CHAINS = {5042, 5042002}
 
 # Some public nodes answer 403 to the default Python user agent.
 USER_AGENT = "runtime-witness (+https://github.com/0xelligator/witness)"
+
+MAX_REPLY = 64 * 1024 * 1024  # bytes, whatever the other side sends
+REPLY_TIME = 120.0            # seconds for a whole reply. A timeout alone only limits the wait for the next bytes
 
 CLEAN = "no_missing_settlement"
 REFUSED = "could_not_be_checked"
@@ -59,12 +64,51 @@ def _int(value: str | int) -> int:
 
 # reading the chain (network)
 
+def node_address(url: str) -> str:
+    """What a record keeps of a node's address. The rest often holds a private key, and records are made to be shared."""
+    try:
+        parts = urlsplit(url)
+        return f"{parts.scheme}://{parts.hostname}" + (f":{parts.port}" if parts.port else "") if parts.scheme and parts.hostname else "node"
+    except ValueError:
+        return "node"
+
+
+def _hidden(text: str, url: str) -> str:
+    """What a node answered, without the parts of its address that can be a key."""
+    shown = node_address(url)
+    for part in sorted({url, *re.split(r"[/?#&=@:]+", url)}, key=len, reverse=True):
+        if len(part) > 5 and part not in shown:
+            text = text.replace(part, "...")
+    return text
+
+
+def _kind(exc: Exception) -> str:
+    """What a record keeps of an error. Its text is left out, because it may quote the address, or a part of it."""
+    code, reason = getattr(exc, "code", None), getattr(exc, "reason", None)
+    return type(exc).__name__ + (f" {code}" if isinstance(code, int) else f" ({type(reason).__name__})" if isinstance(reason, Exception) else "")
+
+
+def read_reply(more: Callable[[], bytes], limit: int = MAX_REPLY, seconds: float = REPLY_TIME, cut: bool = False) -> bytes:
+    """A reply read piece by piece, `more` giving the next one and b"" at the end. Too long or too slow raises OSError. With `cut`,
+    what goes over the limit is left out instead."""
+    whole, end = bytearray(), time.monotonic() + seconds
+    while part := more():
+        whole += part
+        if cut and len(whole) >= limit:
+            return bytes(whole[:limit])
+        if len(whole) > limit:
+            raise OSError(f"the reply is over {limit} bytes")
+        if time.monotonic() > end:
+            raise TimeoutError(f"the reply took over {seconds:.0f} seconds")
+    return bytes(whole)
+
+
 def _rpc_post(url: str, timeout: float = 30.0) -> Callable[[str, list[Any]], Any]:
     def post(method: str, params: list[Any]) -> Any:
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
         req = urllib.request.Request(url, data=body, headers={"content-type": "application/json", "user-agent": USER_AGENT})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read())
+            return json.loads(read_reply(lambda: resp.read1(65536)))
     return post
 
 
@@ -83,11 +127,11 @@ def read_chain(rpc_url: str, chain_id: int, token: str, payer: str, from_block: 
             try:
                 answer = post(method, params)
             except Exception as exc:  # network trouble is recorded, not raised
-                last = repr(exc)
+                last = _kind(exc)
                 continue
             if isinstance(answer, dict) and "result" in answer and not answer.get("error"):
                 return answer["result"]
-            last = json.dumps(answer)[:200]
+            last = _hidden(json.dumps(answer), rpc_url)[:200]
         raise LookupError(last)
 
     if _quantity(call("eth_chainId", [])) != chain_id:
@@ -112,7 +156,7 @@ def read_chain(rpc_url: str, chain_id: int, token: str, payer: str, from_block: 
             continue
         logs.extend(got)
     return {
-        "rpc": rpc_url, "chain_id": chain_id, "token": _addr(token), "payer": _addr(payer),
+        "rpc": node_address(rpc_url), "chain_id": chain_id, "token": _addr(token), "payer": _addr(payer),
         "from_block": from_block, "from_block_hash": start["hash"], "from_block_timestamp": _int(start["timestamp"]),
         "to_block": to_block, "to_block_hash": head["hash"], "to_block_timestamp": _int(head["timestamp"]),
         "page_size": page_size, "pages": pages, "failed_pages": failed,

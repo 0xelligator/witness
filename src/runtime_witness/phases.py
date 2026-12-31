@@ -20,7 +20,7 @@ def judge_phases(folder: str | Path, expect_key: str | None = None, expect_ledge
                            "freshness": "not_established"}
     if code not in OK_CODES:
         return out
-    chain = [json.loads(l) for l in (Path(folder) / "chain.jsonl").read_text(encoding="utf-8").splitlines() if l]
+    chain = [json.loads(l) for l in (Path(folder) / "chain.jsonl").read_text(encoding="utf-8").split("\n") if l]
     by_hash = {r["receipt_hash"]: (i, r) for i, r in enumerate(chain)}
     ops: dict[str, dict[str, list]] = {}
     for i, r in enumerate(chain):

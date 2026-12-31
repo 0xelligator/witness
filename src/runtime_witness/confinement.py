@@ -97,7 +97,7 @@ def judge_completeness(folder: str | Path, expect_key: str | None = None, expect
                            "assurance": "operator_asserted_not_hardware_attested"}
     if code not in OK_CODES:
         return out
-    chain = [json.loads(l) for l in (Path(folder) / "chain.jsonl").read_text(encoding="utf-8").splitlines() if l]
+    chain = [json.loads(l) for l in (Path(folder) / "chain.jsonl").read_text(encoding="utf-8").split("\n") if l]
     reasons: list[str] = []
     cages = [(i, r) for i, r in enumerate(chain) if r.get("kind") == "confinement"]
     actions = [i for i, r in enumerate(chain) if r.get("kind") == "action"]

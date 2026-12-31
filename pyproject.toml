@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "runtime-witness"
-version = "0.5.3"
+version = "0.5.4"
 description = "Finds the payment an AI agent did not report. Signed receipts, checked offline against the blocks."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -41,6 +41,7 @@ finality = [
 ]
 x402 = [
   "x402[evm,requests]>=2.31",
+  "urllib3>=2.6",
 ]
 
 [project.scripts]

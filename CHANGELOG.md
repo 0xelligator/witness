@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.4 (2026-12-31)
+
+Security fixes, found in an audit we ran ourselves:
+
+- **A limit written as a text instead of a list let too much through.** `"networks": "eip155:84532"` was compared as text, and `eip155:8453` is a part of it, so a mandate meant for Base Sepolia also allowed payments on Base with real USDC, unless `assets` ruled them out. The same went for `allowed_hosts`, `allowed_commands`, and `allowed_destinations` of `payment:transfer`. Such an envelope is now refused, when it is signed and when it is loaded. Limits written as lists were not affected.
+- **The boundary checks its ledger when it reads it.** Every line has to carry the boundary's own signature. Before, someone who could write to the ledger file could lower an amount and spend it again after a restart. `verify` already refused such a ledger. The boundary did not.
+- **A payment for a purchase without a name stays valid for an hour at most.** The seller's `maxTimeoutSeconds` was signed as it came, so a seller could hold a payment that stayed valid for years. Named purchases already had the limit.
+- **Recorded reads keep only the host of the node.** `read_chain()`, `read_authorization()` and `read_permit2()` wrote the whole address into a record made to be shared, with the API key when the address held one. If you published such a record, change that key.
+- **A reply has a size and a time limit.** A seller or a node could send without end, and the agent waited or filled its memory. The body of a reply is now limited to 64 MiB and two minutes. `http:get` keeps its limit of one million bytes, and gets one of a minute.
+- **The token's name is not asked of the node any more.** To tell if we signed a payment found on chain, the reader of `x402:pay` took USDC's signing domain from the node it was checking. The domain is now computed for USDC on Base, Base Sepolia and Arc testnet. For any other token the node is still asked.
+- A SEV-SNP report whose chip is not in our table, Zen 5 for now, or that is too old to name its chip, skipped the check of the firmware level. It is now refused with `tcb_cannot_be_checked`, unless `tcb_policy=None`.
+- `min_reported_tcb` was compared as one number, so a recent microcode could hide an old firmware. Each part is now compared.
+- A wallet key file that other users can read is refused, as the boundary key already was.
+- A line separator such as U+2028 inside an agent's text made `judge_phases()`, `judge_completeness()` and the launch verifier fail. They now read the ledger line by line as the verifier does.
+- The test workflow could not fail when `verify.py` accepted the tampered bundle. It can now.
+
+Also in this version:
+
+- **What was paid can be claimed after a new price.** The payment settled, the answer was lost and the seller has since changed its price: 0.5.3 paid once but could not ask for the goods again. Asking on the terms in `earlier` now shows the seller the payment that already settled. Nothing new is signed. A seller that does not recognize the payment still delivers nothing.
+- Corrected in `docs/EVIDENCE.md`: a file holds under three hours of Base for a quiet account and minutes for a very busy one, not about a day. Base went from one block every two seconds to five a second on 5 November 2026.
+- Stated in `docs/X402.md`: asking for the same purchase at another price, while an earlier payment can still settle, leaves the seller with two signed payments. Only one can settle, and the seller picks.
+- Stated in `evidence/2026-12-30-named-purchases/`: its blocks start one minute after the mandate, as Roberto Locatelli pointed out on x402-foundation/x402#3500. The mandate's total cannot change because of it.
+
 ## 0.5.3 (2026-12-30)
 
 - **Fixed: Arc is now refused by the check for missing receipts.** On Arc, USDC is also the native coin and can leave an account without a log at the token. `evidence.check()` in 0.5.2 accepted Arc and Arc testnet, and could answer `every_payment_has_a_receipt` when a native transfer had no receipt. It now raises `ValueError`, and so does `balances.all_transfers()`. We found this ourselves, on blocks we built. The 32 payments we published are on Base and are not affected. `x402:pay` and `onchain.check()` still work on Arc, within the limits stated in `docs/ARC.md`.

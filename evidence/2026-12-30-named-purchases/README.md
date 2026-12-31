@@ -27,6 +27,8 @@ In block 14 the second map tile was signed and sent again, with a later deadline
 
 The list of payments comes from the blocks alone, starting from `last_hash` in `trust.json`. `python check.py --without-block 2` takes the receipts of block 12 out of the file, and there is no answer.
 
+The mandate is valid from 13:42:28 UTC, and the first block in the file is at 13:43:28, as Roberto Locatelli [pointed out](https://github.com/x402-foundation/x402/issues/3500#issuecomment-8252265529). All three of its payment numbers are used in this file, and USDC takes each number once, so an earlier block cannot add to the 0.09. It could add to the 0.07.
+
 ## What it does not show
 
 - Why the other 0.07 left. It can be something unrelated, or an agent that went around its mandate.

@@ -22,7 +22,7 @@ import re
 from typing import Any, Callable
 
 from .closure import CANCELLED, EXPIRED, OPEN, USED
-from .onchain import REFUSED, TRANSFER, _hex_field, _int, _quantity, _rpc_post, _topic_addr
+from .onchain import REFUSED, TRANSFER, _hex_field, _int, _quantity, _hidden, _kind, _rpc_post, _topic_addr, node_address
 
 PERMIT2 = "0x000000000022d473030f116ddee9f6b43ac78ba3"
 EXACT_PROXY = "0x402085c248eea27d92e8b30b2c58ed07f9e20001"
@@ -53,7 +53,7 @@ def read_permit2(rpc_url: str, chain_id: int, owner: str, nonce: str | int, toke
     """Record the owner's nonce word at the node's latest finalized block, and the transaction `tx` if one is given."""
     owner, token, permit2, nonce = _hex_field(owner, 40), _hex_field(token, 40), _hex_field(permit2, 40), _uint(nonce)
     post = post or _rpc_post(rpc_url)
-    record: dict[str, Any] = {"method": "permit2", "rpc": rpc_url, "chain_id": chain_id, "permit2": permit2,
+    record: dict[str, Any] = {"method": "permit2", "rpc": node_address(rpc_url), "chain_id": chain_id, "permit2": permit2,
                               "owner": owner, "nonce": str(nonce), "token": token, "finality": "finalized",
                               "block": None, "word": None, "tx": None, "errors": []}
 
@@ -63,11 +63,11 @@ def read_permit2(rpc_url: str, chain_id: int, owner: str, nonce: str | int, toke
             try:
                 answer = post(method, params)
             except Exception as exc:  # network trouble is recorded, not raised
-                last = repr(exc)
+                last = _kind(exc)
                 continue
             if isinstance(answer, dict) and answer.get("result") is not None and not answer.get("error"):
                 return answer["result"]
-            last = str(answer)[:200]
+            last = _hidden(str(answer), rpc_url)[:200]
         raise LookupError(f"{method}: {last}")
 
     def block(tag: str) -> dict[str, Any]:

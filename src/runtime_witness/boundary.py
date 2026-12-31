@@ -28,7 +28,8 @@ from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from .bundle import export_bundle
 from .canonical import canonical_json, sha256_prefixed, sign_ed25519
 from .envelope import AuthorityEnvelope
-from .verifier import GENESIS_HASH
+from .onchain import read_reply
+from .verifier import GENESIS_HASH, _check_sig, _loads
 
 try:
     import fcntl
@@ -64,6 +65,7 @@ URL_FORBIDDEN_RE = re.compile(r"[@\\\s\x00-\x1f\x7f]")
 BASH_TIMEOUT_S = 30
 HTTP_TIMEOUT_S = 15
 HTTP_MAX_BYTES = 1_000_000
+HTTP_TOTAL_S = 60       # for a whole answer: the timeout above only limits the wait for the next bytes
 MAX_TEXT = 2_000
 MAX_DEPTH = 32          # receipts nest intents a few levels deeper; keep far from Python's recursion limit
 MAX_INTENT_BYTES = 64_000
@@ -123,9 +125,9 @@ def _default_http(method: str, url: str) -> tuple[int, bytes]:
     opener = urllib.request.build_opener(_NoRedirect)
     try:
         with opener.open(urllib.request.Request(url, method=method), timeout=HTTP_TIMEOUT_S) as resp:
-            return resp.status, resp.read(HTTP_MAX_BYTES)
+            return resp.status, read_reply(lambda: resp.read1(65536), HTTP_MAX_BYTES, HTTP_TOTAL_S, cut=True)
     except urllib.error.HTTPError as err:
-        return err.code, err.read(HTTP_MAX_BYTES) if err.fp else b""
+        return err.code, read_reply(lambda: err.read1(65536), HTTP_MAX_BYTES, HTTP_TOTAL_S, cut=True) if err.fp else b""
 
 
 def _validate_payment(params: dict[str, Any], constraints: dict[str, Any], amount: float) -> None:
@@ -318,13 +320,21 @@ class Witness:
             raise RuntimeError("ledger ends with a partial line; refusing to continue")
         for raw in data.split(b"\n")[:-1]:
             try:
-                r = json.loads(raw)
+                r = _loads(raw.decode("utf-8"))
                 if not isinstance(r, dict) or not {"seq", "prev_hash", "ledger_id", "receipt_hash"} <= r.keys():
                     raise ValueError("missing fields")
             except ValueError as exc:
                 raise RuntimeError(f"ledger has a malformed line after seq {self._seq}; refusing to continue") from exc
             if r["seq"] != self._seq + 1 or r["prev_hash"] != self._prev_hash:
                 raise RuntimeError(f"ledger is not a valid chain at seq {r.get('seq')}")
+            # Budgets and revocations are rebuilt from these lines, so each one has to be ours, unchanged.
+            try:
+                body = canonical_json({k: v for k, v in r.items() if k not in ("receipt_hash", "signature", "pq_signature")})
+                ours = sha256_prefixed(body) == r["receipt_hash"] and _check_sig(self._private_key.public_key(), body, r.get("signature"))
+            except (TypeError, ValueError):
+                ours = False
+            if not ours:
+                raise RuntimeError(f"ledger line {r['seq']} was changed, or signed by another key; refusing to continue")
             if self._ledger_id is None:
                 self._ledger_id = r["ledger_id"]
             elif r["ledger_id"] != self._ledger_id:

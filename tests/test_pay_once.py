@@ -905,3 +905,63 @@ def test_serve_ties_the_node_to_the_one_network_of_the_mandate(tmp_path: Path, m
         else:
             assert serve() == 0
     assert len(seen) == 1 and [seen[0].rail.chain.token, seen[0].rail.chain.chain_id] == [USDC.lower(), 84532]
+
+
+# the money left, the answer is lost, and the seller has changed its price since
+
+def test_what_was_paid_is_claimed_after_a_new_price(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    token = Token()
+    shop = Shop(token, "cut")
+    agent(shop, token, attempts=1)(order())
+    shop.req = shop.req.model_copy(update={"amount": "20000"})
+    monkeypatch.setattr(X402Rail, "_sign", lambda *a: pytest.fail("nothing has to be signed to claim what was paid"))
+    out = agent(shop, token, tmp_path, attempts=1)(order(amount=0.02))  # the agent only knows the new price
+    assert out["answer"] == "already_paid" and len(shop.seen) == 1
+    known = out["earlier"]
+    out = agent(shop, token, tmp_path, attempts=1)(order(to=known["to"], amount=known["value"] / 10**6))
+    assert (out["answer"], out["paid"], len(token.moves)) == ("delivered", True, 1)
+    assert shop.seen[-1].payload == shop.seen[0].payload  # the very payment that settled
+    assert out["requirement"]["amount"] == "10000" == out["authorization"]["authorization"]["value"]
+
+
+def test_the_new_terms_are_not_claimed_with_the_old_payment(tmp_path: Path) -> None:
+    """The plan or the method of a new offer went back to the seller under the amount already paid."""
+    token = Token()
+    shop = Shop(token, "cut")
+    agent(shop, token, attempts=1)(order())
+    shop.req = shop.req.model_copy(update={"amount": "20000", "extra": {**shop.req.extra, "plan": "gold", "assetTransferMethod": "permit2"}})
+    out = agent(shop, token, tmp_path, attempts=1)(order())
+    assert (out["answer"], len(token.moves), out["requirement"]["amount"]) == ("delivered", 1, "10000")
+    assert out["requirement"]["extra"] == shop.seen[-1].accepted.extra == {"name": "USDC", "version": "2"}
+
+
+def test_a_new_price_is_not_accepted_while_nothing_has_left(tmp_path: Path) -> None:
+    token = Token()
+    shop = Shop(token)
+    shop.req = shop.req.model_copy(update={"amount": "20000"})
+    for node in (token, None):
+        with pytest.raises(ActionNotExecuted, match="differs"):
+            agent(shop, node, tmp_path, attempts=1)(order())
+    assert not shop.seen and not token.moves
+
+
+def test_a_payment_is_never_shown_to_another_payee(tmp_path: Path) -> None:
+    token = Token()
+    shop = Shop(token, "cut")
+    agent(shop, token, attempts=1)(order())
+    shop.req = shop.req.model_copy(update={"amount": "20000", "pay_to": OTHER})
+    out = agent(shop, token, tmp_path, attempts=1)(order())
+    assert (out["answer"], out["paid"]) == ("paid_not_delivered", True) and len(shop.seen) == 1
+
+
+def test_the_offer_with_the_paid_price_is_taken_first(tmp_path: Path) -> None:
+    """A seller may list several prices. The one that was paid is taken as it is, whatever its place in the list."""
+    token = Token()
+    shop = Shop(token, "cut")
+    agent(shop, token, attempts=1)(order())
+    dear = shop.req.model_copy(update={"amount": "20000", "extra": {"name": "USDC", "version": "2", "plan": "gold"}})
+    plain, real = shop.req, shop.get
+    offers = Resp(402, {"PAYMENT-REQUIRED": encode_payment_required_header(PaymentRequired(x402_version=2, accepts=[dear, plain]))})
+    shop.get = lambda url, headers, **k: real(url, headers, **k) if "PAYMENT-SIGNATURE" in headers else offers  # type: ignore
+    out = agent(shop, token, tmp_path, attempts=1)(order())
+    assert out["answer"] == "delivered" and "plan" not in out["requirement"]["extra"] and len(token.moves) == 1
