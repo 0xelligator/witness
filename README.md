@@ -170,7 +170,7 @@ One command runs the in-repository checks offline: the example bundles, the AMD 
 
 ### Two-phase receipts
 
-With `two_phase=True` the boundary signs a `prepare` receipt before the tool runs and an `execute` receipt after, linked by an `op_id` the boundary chooses. A crash in between leaves a signed preparation with no result instead of a silent gap. The preparation is not proof that the effect occurred: a crash can leave an unresolved operation even when an external effect happened. While an operation is open its amount stays reserved, so a restart cannot spend it twice.
+With `two_phase=True` the boundary signs a `prepare` receipt before the tool runs and an `execute` receipt after, linked by an `op_id` the boundary chooses. A crash in between leaves a signed preparation with no result instead of a silent gap. The preparation is not proof that the effect occurred: a crash can leave an unresolved operation even when an external effect happened. While an operation is open its amount stays reserved, so a restart cannot spend it twice. Payments through `x402:pay` always work this way.
 
 `orphans()` lists open operations. `recover(op_id, "released" | "charged", note)` closes one with a receipt marked `asserted_by: operator`: the verifier reports it as the operator's word, not as proof. `judge_phases()` re-derives every pairing from signed fields only and flags an execute without a prepare, a duplicate execute, a recovery after an execute, and an orphan in the middle of the chain, not only at its end.
 

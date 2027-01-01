@@ -422,3 +422,85 @@ def test_a_reply_cut_after_the_payment_left_is_not_lost_from_sight(line, short, 
     out = rail({"url": "https://shop.example/a", "to": shop, "amount": 0.01, "network": net, "asset": USDC_CONTRACTS[net], "purchase": "report",
                 "payer": rail.address})
     assert len(sent) == 1 and out["answer"] == "unknown" and out["paid"] is None and out["open_until"] > time.time(), out
+
+
+def test_a_payment_that_cannot_be_written_down_is_a_denial(monkeypatch, tmp_path):
+    """Without jsonschema the header could not be made. Nothing had left, but the budget was charged."""
+    pytest.importorskip("x402")
+    from eth_account import Account
+    from runtime_witness.boundary import ActionNotExecuted
+    from runtime_witness.x402_rail import USDC_CONTRACTS, X402Rail
+
+    net, shop, asked = "eip155:84532", Account.create().address, []
+    offer = {"x402Version": 2, "accepts": [{"scheme": "exact", "network": net, "asset": USDC_CONTRACTS[net], "amount": "10000", "payTo": shop,
+                                           "maxTimeoutSeconds": 60, "extra": {"name": "USDC", "version": "2"}}]}
+    header = base64.b64encode(json.dumps(offer).encode()).decode()
+
+    def get(url, headers, **kw):
+        asked.append(headers)
+        return SimpleNamespace(status_code=402, content=b"", json=lambda: None, headers={"PAYMENT-REQUIRED": header})
+
+    def missing(*a):
+        raise ImportError("jsonschema")
+
+    rail = X402Rail(Account.create(), session=SimpleNamespace(get=get), attempts=1, pause=0, mandate="sha256:" + "ab" * 32, journal=tmp_path)
+    monkeypatch.setattr(rail, "_header", missing)
+    with pytest.raises(ActionNotExecuted, match="nothing was sent: ImportError"):
+        rail({"url": "https://shop.example/a", "to": shop, "amount": 0.01, "network": net, "asset": USDC_CONTRACTS[net], "purchase": "report", "payer": rail.address})
+    assert asked == [{}]
+
+
+@pytest.mark.parametrize("written", ["nothing", "half", "all"])
+def test_a_failed_write_leaves_a_ledger_that_goes_on(written, tmp_path, monkeypatch):
+    """The count of lines went up before the line was written. After a full disk the next receipt skipped a number, and the
+    ledger was refused by `verify` and by the boundary itself."""
+    from runtime_witness.verifier import key_fingerprint
+
+    user, box = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    env = AuthorityEnvelope.issue(user, "a", "u", "p", [{"tool": "pay", "constraints": {}}], 10, 10)
+    (tmp_path / "env.json").write_text(json.dumps(env.to_dict()))
+
+    def start():
+        return Witness(envelope_path=tmp_path / "env.json", issuer_key=user.public_key(), signing_key=box, two_phase=True,
+                       ledger_path=tmp_path / "chain.jsonl", sandbox_dir=tmp_path / "sb", tool_handlers={"pay": lambda p: {"ok": True}},
+                       tool_validators={"pay": lambda p, limits, amount: None})
+
+    witness, real, lines = start(), Path.open, []
+
+    def full(self, mode="r", *a, **k):
+        fh = real(self, mode, *a, **k)
+        if self.name != "chain.jsonl" or mode != "ab":
+            return fh
+        lines.append(1)
+        if len(lines) != 2:  # the receipt of the first action
+            return fh
+        write = fh.write
+
+        class Full:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                fh.close()
+
+            def write(self, line):
+                write(line[:{"nothing": 0, "half": len(line) // 2, "all": len(line)}[written]])
+                fh.flush()
+                raise OSError("disk full")
+
+        return Full()
+
+    monkeypatch.setattr(Path, "open", full)
+    with pytest.raises(OSError, match="disk full"):
+        witness.execute("pay", {}, amount_eur=6)
+    with pytest.raises(WitnessDeniedError, match="budget"):
+        witness.execute("pay", {}, amount_eur=6)
+    witness.execute("pay", {}, amount_eur=4)
+    seqs = [json.loads(line)["seq"] for line in (tmp_path / "chain.jsonl").read_text().splitlines()]
+    assert seqs == list(range(1, 6 if written == "all" else 5))
+    assert start().spent() in (4, 10)  # the first action is held, or counted when its line was whole
+    with pytest.raises(WitnessDeniedError, match="budget"):
+        start().execute("pay", {}, amount_eur=1)
+    witness.export_bundle(tmp_path / "bundle")
+    code, why = verify_bundle(tmp_path / "bundle", key_fingerprint(box.public_key()))
+    assert code == 0, why

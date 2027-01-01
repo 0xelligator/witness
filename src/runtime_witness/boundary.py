@@ -398,6 +398,16 @@ class Witness:
                     attempts[named] = max(attempts.get(named, Decimal(0)), _dec(r["amount_eur"]))
         return held + sum((self._extra(authority_ref, most, named) for named, most in attempts.items()), Decimal(0))
 
+    def _drop_partial_line(self, length: int) -> None:
+        """A write that failed halfway, on a full disk for instance, leaves the start of a line. It is ours and it holds
+        nothing: without it the ledger can go on. A whole line stays, and the next read counts it."""
+        try:
+            with self.ledger_path.open("r+b") as fh:
+                if self._offset < fh.seek(0, os.SEEK_END) < self._offset + length:
+                    fh.truncate(self._offset)
+        except OSError:
+            pass  # the next read refuses a partial line
+
     def _append(self, payload: dict[str, Any]) -> dict[str, Any]:
         ledger_id = self._ledger_id or self._requested_ledger_id or secrets.token_hex(16)
         payload = {
@@ -416,12 +426,16 @@ class Witness:
             import base64 as _b64
             receipt["pq_signature"] = "ml-dsa-65:" + _b64.b64encode(self._pq_key.sign(canonical.encode("utf-8"))).decode("ascii")
         line = (json.dumps(receipt, ensure_ascii=False) + "\n").encode("utf-8")
+        try:
+            with self.ledger_path.open("ab") as fh:
+                fh.write(line)
+                fh.flush()
+                os.fsync(fh.fileno())
+        except BaseException:
+            self._drop_partial_line(len(line))
+            raise
         self._ledger_id = ledger_id
         self._seq += 1
-        with self.ledger_path.open("ab") as fh:
-            fh.write(line)
-            fh.flush()
-            os.fsync(fh.fileno())
         self._offset += len(line)
         self._last_line = line
         self._prev_hash = receipt["receipt_hash"]
@@ -758,7 +772,7 @@ class Witness:
             except _Denied as d:
                 deny(d.reason, d.error_code)
 
-            if self.two_phase:
+            if self.two_phase or tool == "x402:pay":  # money that leaves just before a crash has to stay counted
                 # Phase 1: sign and persist the intent BEFORE anything runs. The phase, the operation id
                 # and the link are set here by the boundary, never taken from the caller.
                 op_id = secrets.token_hex(16)

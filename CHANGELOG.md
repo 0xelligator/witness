@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.5 (2027-01-01)
+
+Two fixes to the budget of `x402:pay`. In both cases a mandate could spend more than its total. Neither one paid a named purchase twice.
+
+- **A payment made just before a crash was not counted after the restart,** unless `two_phase=True` was set. The MCP server did not set it. The same happened when the receipt could not be written. Every `x402:pay` call is now written down before it runs, and its amount stays reserved until the outcome is recorded. After a crash, asking for the same named purchase again claims it. A purchase without a name stays reserved until `recover()` is called.
+- **A payment that had left could be recorded as not sent, and its budget given back.** The first try of a named purchase was paid and its answer lost, the payment then ran out, and signing it again in the same call failed because the journal could not be written. The amount now stays counted.
+
+Also fixed:
+
+- After a receipt could not be written, on a full disk for instance, the next one skipped a number. The boundary and `verify` then refused the ledger. The budget was not affected. The start of a line left by such a write is now removed.
+- Named purchases need `jsonschema`, which `[x402]` alone did not install. Each one failed after the budget was charged, with nothing sent. `[mcp,x402]`, as the documentation says, was not affected. The extra now installs it, and a payment that cannot be written down is a denial.
+
 ## 0.5.4 (2026-12-31)
 
 Security fixes, found in an audit we ran ourselves:

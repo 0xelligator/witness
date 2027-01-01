@@ -363,14 +363,16 @@ class X402Rail:
                     if payment is not None:  # _sign() writes the payee as the offer does, so the text is the same as the first time
                         payment = {**payment, "authorization": {**payment["authorization"], "to": offer["accepts"][0]["payTo"]}}
                 if payment is None:
-                    payment = self._sign(offer["accepts"][0], number)
+                    signed = self._sign(offer["accepts"][0], number)
                     if self.journal:  # only what was signed here: a node's word never replaces it
                         try:
-                            self.journal.write(number, payment, offer)  # before it is sent, never after
+                            self.journal.write(number, signed, offer)  # before it is sent, never after
                         except OSError as exc:
-                            raise ActionNotExecuted(f"the journal cannot be written, nothing was sent: {exc}") from exc
+                            raise ActionNotExecuted(f"the journal cannot be written{'' if sent else ', nothing was sent'}: {exc}") from exc
+                    payment = signed
+                header = self._header(offer, payment, number)
                 sent = True
-                second = self._get(url, self._header(offer, payment, number))
+                second = self._get(url, header)
                 reply = self._reply(second, offer["accepts"][0], payment)
                 said = reply["settlement"]["success"] if reply["settlement"] else None
                 if second.status_code == 200 and said is not False:
@@ -382,8 +384,11 @@ class X402Rail:
                 problem = str(exc)
             except OSError as exc:  # requests' own errors are OSErrors: the connection was cut, or nothing came in time
                 problem = type(exc).__name__
-            except ActionNotExecuted:
-                raise
+            except ActionNotExecuted as exc:
+                if sent:
+                    problem = str(exc)  # an earlier try may have been paid: a denial would give its budget back
+                else:
+                    raise
             except Exception as exc:
                 if sent:
                     raise  # the payment may have left: the boundary records it and counts it

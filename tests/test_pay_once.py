@@ -965,3 +965,92 @@ def test_the_offer_with_the_paid_price_is_taken_first(tmp_path: Path) -> None:
     shop.get = lambda url, headers, **k: real(url, headers, **k) if "PAYMENT-SIGNATURE" in headers else offers  # type: ignore
     out = agent(shop, token, tmp_path, attempts=1)(order())
     assert out["answer"] == "delivered" and "plan" not in out["requirement"]["extra"] and len(token.moves) == 1
+
+
+def test_a_failed_retry_does_not_give_the_budget_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first try was paid and its answer lost. The payment ran out, and signing it again failed. That was recorded as a
+    denial, "nothing was sent", and the budget was free again although the money had left."""
+    from types import SimpleNamespace
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from runtime_witness import x402_rail
+    from runtime_witness.boundary import Witness, WitnessDeniedError
+    from runtime_witness.envelope import AuthorityEnvelope
+
+    now, late = time.time, [0]
+    monkeypatch.setattr(x402_rail, "time", SimpleNamespace(time=lambda: now() + late[0], sleep=lambda s: None))
+    user, box = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    rule = {"networks": [NET], "assets": [USDC], "payer": WALLET.address, "purchases": {"report": 1, "other": 1}}
+    env = AuthorityEnvelope.issue(user, "a", "u", "p", [{"tool": "x402:pay", "constraints": rule}], 0.01, 0.01, currency="USDC")
+    (tmp_path / "env.json").write_text(json.dumps(env.to_dict()))
+    token = Token()
+    shop = Shop(token, "cut")
+    rail = X402Rail(WALLET, session=shop, mandate=env.authority_ref, journal=tmp_path / "j", attempts=2, pause=0)
+    real = shop.get
+
+    def full(*a: object) -> None:
+        raise OSError("disk full")
+
+    def get(url: str, headers: dict[str, str], **k: object) -> Resp:
+        try:
+            return real(url, headers, **k)  # type: ignore[arg-type]
+        except TimeoutError:
+            late[0] = 4000
+            rail.journal.write = full  # type: ignore[union-attr, method-assign]
+            raise
+
+    shop.get = get  # type: ignore[method-assign]
+    witness = Witness(envelope_path=tmp_path / "env.json", issuer_key=user.public_key(), signing_key=box, ledger_path=tmp_path / "chain.jsonl",
+                      sandbox_dir=tmp_path / "sb", tool_handlers={"x402:pay": rail}, tool_validators={"x402:pay": validate})
+    _, out = witness.execute_with_output("x402:pay", order(), amount_eur=0.01)
+    assert (out["output"]["answer"], out["output"]["paid"], len(token.moves)) == ("unknown", None, 1)
+    with pytest.raises(WitnessDeniedError, match="budget"):
+        witness.execute_with_output("x402:pay", order(purchase="other"), amount_eur=0.01)
+    assert len(token.moves) == 1
+
+
+@pytest.mark.parametrize("trouble", ["stopped", "disk"])
+def test_a_payment_that_left_before_a_crash_stays_counted(trouble: str, tmp_path: Path) -> None:
+    """The program stopped, or the receipt could not be written, right after the money left. After a restart the budget was free again."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from runtime_witness.boundary import Witness, WitnessDeniedError
+    from runtime_witness.envelope import AuthorityEnvelope
+
+    user, box = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    rule = {"networks": [NET], "assets": [USDC], "payer": WALLET.address, "purchases": {"report": 1, "other": 1}}
+    env = AuthorityEnvelope.issue(user, "a", "u", "p", [{"tool": "x402:pay", "constraints": rule}], 0.01, 0.01, currency="USDC")
+    (tmp_path / "env.json").write_text(json.dumps(env.to_dict()))
+    token = Token()
+    shop = Shop(token)
+    rail = X402Rail(WALLET, session=shop, mandate=env.authority_ref, journal=tmp_path / "j", attempts=1, pause=0)
+
+    def start() -> Witness:
+        return Witness(envelope_path=tmp_path / "env.json", issuer_key=user.public_key(), signing_key=box, ledger_path=tmp_path / "chain.jsonl",
+                       sandbox_dir=tmp_path / "sb", tool_handlers={"x402:pay": rail}, tool_validators={"x402:pay": validate})
+
+    first, real = start(), shop.get
+    if trouble == "stopped":
+        def get(url: str, headers: dict[str, str], **k: object) -> Resp:
+            reply = real(url, headers, **k)  # type: ignore[arg-type]
+            if "PAYMENT-SIGNATURE" in headers:
+                raise KeyboardInterrupt
+            return reply
+
+        shop.get = get  # type: ignore[method-assign]
+    else:
+        keep = first._append
+
+        def append(row: dict) -> dict:
+            if row.get("decision") == "allowed":
+                raise OSError("disk full")
+            return keep(row)
+
+        first._append = append  # type: ignore[method-assign]
+    with pytest.raises((KeyboardInterrupt, OSError)):
+        first.execute("x402:pay", order(), amount_eur=0.01)
+    shop.get = real  # type: ignore[method-assign]
+    again = start()
+    with pytest.raises(WitnessDeniedError, match="budget"):
+        again.execute("x402:pay", order(purchase="other"), amount_eur=0.01)
+    _, out = again.execute_with_output("x402:pay", order(), amount_eur=0.01)  # the same purchase can still be claimed
+    assert out["output"]["answer"] == "delivered" and len(token.moves) == 1
