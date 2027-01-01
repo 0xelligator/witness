@@ -252,7 +252,7 @@ Cosigned checkpoints and Merkle consistency proofs are not new; certificate tran
 
 ### Post-quantum hybrid signatures (experimental)
 
-Receipts are meant to serve as evidence for years. Ed25519 will not survive a large quantum computer, and the timeline remains uncertain. With `pq_signing_key=MLDSA65PrivateKey.generate()` (cryptography 46 or later), the boundary signs every receipt and the manifest twice: Ed25519 and ML-DSA-65 (FIPS 204). The ML-DSA key fingerprint is written inside every signed body, so stripping the post-quantum signatures also breaks the Ed25519 ones, and an attacker who holds only the Ed25519 key cannot edit a hybrid bundle.
+Receipts are meant to serve as evidence for years. Ed25519 will not survive a large quantum computer, and the timeline remains uncertain. With `pq_signing_key=MLDSA65PrivateKey.generate()` (cryptography 48 or later), the boundary signs every receipt and the manifest twice: Ed25519 and ML-DSA-65 (FIPS 204). The ML-DSA key fingerprint is written inside every signed body, so stripping the post-quantum signatures also breaks the Ed25519 ones, and an attacker who holds only the Ed25519 key cannot edit a hybrid bundle.
 
 ```bash
 python verify.py bundle/ --expect-key sha256:<ed25519> --expect-pq-key sha256:<ml-dsa-65>
